@@ -1,8 +1,25 @@
-// Example diagrams for the File menu. Each is written in the text format the
-// Render button understands, so they double as syntax demos. The MLB one is
-// the HW7 diagram in mlb.js.
+// Example diagrams for the File menu, written in the text format the panel
+// reads, so they double as syntax demos.
 const ER_SAMPLES = {
-  mlb: { name: 'MLB baseball (HW7)', text: loadMLBText },
+  ballclub: {
+    name: 'Ball club schedule',
+    text: () => `# A summer ball league: who plays where, and when
+# An inning only means something as part of its game, so it is weak.
+
+ENTITY Club: *club_id, name, town, {colors}
+ENTITY Ballpark: *park_id, name, street, seats:INT
+ENTITY Game: *game_id, first_pitch:DATETIME, status, final_score()
+ENTITY Player: *player_id, name, shirt_no:INT
+ENTITY Umpire: *umpire_id, name, phone
+WEAK Inning: ~number:INT, home_runs_in:INT, away_runs_in:INT
+
+IDENT split_into (Game, Inning) 1:N partial/total
+REL home_side (Club, Game) 1:N partial/total
+REL away_side (Club, Game) 1:N partial/total
+REL played_at (Ballpark, Game) 1:N partial/total
+REL signed_by (Club, Player) 1:N partial/total [joined_on:DATE]
+REL works (Umpire, Game) M:N partial/total [base]`
+  },
 
   university: {
     name: 'University',

@@ -67,8 +67,8 @@ python3 -m http.server 8000
   can't put odd shapes into the diagram.
 - **Paper and blueprint** — light is an engineering pad, dark is a
   blueprint. Follows your system setting; the button overrides it, and the choice is shared with the rest of j4den.com.
-- **Examples** — three sample diagrams under File › Examples (the MLB
-  one is my HW7, plus a university and an online store).
+- **Examples** — three sample diagrams under File › Examples (a ball
+  club schedule, a university and an online store).
 
 ## Keyboard
 
@@ -113,12 +113,9 @@ IDENT name (Entity1, Entity2) cardinality participation
 - Three-way: `REL name (A, B, C) M:N:1 partial/partial/total`
 - Put a name in quotes if it has punctuation in it: `"Price, net"`
 
-## Example
+## Examples
 
-`mlb.txt` is the example I used for HW7, modeling an MLB baseball
-database with players, teams, team-seasons (weak entity), and the
-various stat tables. Load it from *File › Examples*, or copy-paste it
-into the text panel. The other two examples live in `samples.js`.
+The three examples live in `samples.js`. Load one from *File › Examples*.
 
 ## Files
 
@@ -132,7 +129,5 @@ layout.js     the Arrange button
 app.js        state, tools, selection, rendering, undo, save/load, export
 fonts/        National Park (lettering) and Atkinson Hyperlegible Next, both SIL OFL
 test/         node --test test/*.mjs
-mlb.js        bundles the MLB example text
 samples.js    the example picker's diagrams
-mlb.txt       the MLB example on its own
 ```
