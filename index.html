@@ -3,91 +3,88 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="description" content="Draw entity-relationship diagrams with weak entities and identifying relationships, then export PNG, SVG or a SQL schema.">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="description" content="Draw entity-relationship diagrams with weak entities and identifying relationships, import CREATE TABLE scripts, and export PNG, SVG or SQL.">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self'; base-uri 'none'; form-action 'none'">
   <meta name="color-scheme" content="dark light">
-  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#141414">
-  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#1e1e1e">
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#163150">
+  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#eceedd">
   <title>ER Diagram Builder</title>
   <script src="theme.js?v=2"></script>
-  <link rel="stylesheet" href="style.css?v=2">
+  <link rel="stylesheet" href="style.css?v=3">
 </head>
 <body>
   <div id="app">
     <div id="toolbar" role="toolbar" aria-label="Diagram tools">
-      <button class="tbtn active" data-tool="select" aria-pressed="true" title="Select &amp; move elements. Drag empty canvas to pan, Shift+drag to box-select. (V)">
-        <svg class="ticon" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M3 2l9.5 7.6-4 .7 2.3 3.7-1.8 1-2.3-3.7L3.9 14z"/></svg> Select
-      </button>
-      <button class="tbtn" data-tool="connect" aria-pressed="false" title="Click two elements to draw a line between them. (C)">
-        <svg class="ticon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="3.5" cy="12.5" r="1.8"/><circle cx="12.5" cy="3.5" r="1.8"/><path d="M5 11l6-6"/></svg> Connect
-      </button>
-      <div class="tsep"></div>
-      <button class="tbtn" data-tool="entity" aria-pressed="false" title="Click canvas to place a strong entity rectangle. (E)">
-        <svg class="ticon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2" y="3.5" width="12" height="9" rx="1"/></svg> Entity
-      </button>
-      <button class="tbtn" data-tool="weak-entity" aria-pressed="false" title="Click canvas to place a weak entity (double border). (W)">
-        <svg class="ticon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="1"/><rect x="4.2" y="5.2" width="7.6" height="5.6" rx=".5"/></svg> Weak Entity
-      </button>
-      <button class="tbtn" data-tool="relationship" aria-pressed="false" title="Click canvas to place a relationship diamond. (R)">
-        <svg class="ticon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M8 2l6 6-6 6-6-6z"/></svg> Relationship
-      </button>
-      <button class="tbtn" data-tool="identifying-rel" aria-pressed="false" title="Click canvas to place an identifying relationship (double diamond). (I)">
-        <svg class="ticon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.5l6.5 6.5-6.5 6.5L1.5 8z"/><path d="M8 4.8L11.2 8 8 11.2 4.8 8z"/></svg> Ident. Rel.
-      </button>
-      <div class="tsep"></div>
-      <button class="tbtn" id="undo-btn" title="Undo (Ctrl/Cmd+Z)" disabled>
-        <svg class="ticon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7.5h6.5a3 3 0 0 1 0 6H6"/><path d="M6.5 4.5L3.5 7.5l3 3"/></svg> Undo
-      </button>
-      <button class="tbtn" id="redo-btn" title="Redo (Ctrl/Cmd+Shift+Z)" disabled>
-        <svg class="ticon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 7.5H5.5a3 3 0 0 0 0 6H10"/><path d="M9.5 4.5l3 3-3 3"/></svg> Redo
-      </button>
-      <button class="tbtn" id="delete-btn" title="Delete the selection. (Del)">
-        <svg class="ticon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 9h5.8l.6-9"/></svg> Delete
-      </button>
-      <button class="tbtn" id="layout-btn" title="Arrange the whole diagram automatically. (L)">
-        <svg class="ticon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="1.5" y="2" width="5" height="4" rx=".8"/><rect x="9.5" y="2" width="5" height="4" rx=".8"/><rect x="5.5" y="10" width="5" height="4" rx=".8"/><path d="M4 6v2h8V6M8 8v2"/></svg> Layout
-      </button>
-      <div class="tsep"></div>
-      <details class="tmenu">
-        <summary class="tbtn"><svg class="ticon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M4 2h5.5L13 5.5V14H4z"/><path d="M9.5 2v3.5H13"/></svg> File</summary>
-        <div class="tmenu-list">
-          <span class="tmenu-head">Examples</span>
-          <button class="example-btn" id="example-btn" data-sample="mlb">MLB baseball (HW7)</button>
-          <button class="example-btn" data-sample="university">University</button>
-          <button class="example-btn" data-sample="store">Online store</button>
-          <div class="tmenu-sep"></div>
-          <button id="open-btn">Open .json&hellip;</button>
-          <button id="save-btn">Save .json</button>
-          <button id="clear-btn" class="danger">Clear canvas</button>
-        </div>
-      </details>
-      <details class="tmenu">
-        <summary class="tbtn"><svg class="ticon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 10V2.5M5 5.5l3-3 3 3"/><path d="M3 9.5v4h10v-4"/></svg> Export</summary>
-        <div class="tmenu-list">
-          <button id="export-png-btn">PNG image</button>
-          <button id="export-svg-btn">SVG image</button>
-          <button id="export-sql-btn">SQL schema (.sql)</button>
-          <label class="tmenu-check" title="Images come out light unless this is on and the dark theme is showing"><input type="checkbox" id="export-dark"> Use on-screen colors</label>
-        </div>
-      </details>
-      <button class="tbtn" id="theme-btn" title="Switch light / dark theme" aria-label="Switch light / dark theme">
-        <svg class="ticon theme-sun" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="3"/><path d="M8 1.5v1.8M8 12.7v1.8M1.5 8h1.8M12.7 8h1.8M3.4 3.4l1.3 1.3M11.3 11.3l1.3 1.3M3.4 12.6l1.3-1.3M11.3 4.7l1.3-1.3"/></svg>
-        <svg class="ticon theme-moon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M13.5 10.2A6 6 0 0 1 5.8 2.5a6 6 0 1 0 7.7 7.7z"/></svg>
-        Theme
-      </button>
-      <button class="tbtn" id="help-btn" title="Keyboard shortcuts (?)">
-        <svg class="ticon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="6.3"/><path d="M6.1 6.4a1.9 1.9 0 1 1 2.8 1.7c-.6.3-.9.7-.9 1.3M8 11.6v.1"/></svg> Keys
-      </button>
-      <input type="file" id="open-input" accept=".json,application/json" hidden>
+      <div class="hand">
+        <button class="tbtn active" data-tool="select" aria-pressed="true" title="Select and move. Drag the paper to pan, Shift+drag to box-select. (V)">
+          <svg viewBox="0 0 30 24" aria-hidden="true"><path class="solid" d="M9 2l12.5 10-6 1 3.4 6-2.7 1.5-3.4-6L9 18.6z"/></svg>Select
+        </button>
+        <button class="tbtn" data-tool="connect" aria-pressed="false" title="Click two elements to draw a line between them. (C)">
+          <svg viewBox="0 0 30 24" aria-hidden="true"><path d="M3 20L27 4"/><path class="solid" d="M27 4l-7.6 1.6 3 4.5z"/></svg>Connect
+        </button>
+      </div>
+      <!-- a plastic drafting template: the shapes are holes, so the paper shows through -->
+      <div class="stencil">
+        <button class="tbtn" data-tool="entity" aria-pressed="false" title="Then click the paper to place it. (E)">
+          <svg viewBox="0 0 46 26" aria-hidden="true"><path class="hole" d="M5 3h36v20H5z"/></svg>Entity
+        </button>
+        <button class="tbtn" data-tool="weak-entity" aria-pressed="false" title="Then click the paper to place it. (W)">
+          <svg viewBox="0 0 46 26" aria-hidden="true"><path class="hole" d="M4 2h38v22H4z"/><path class="inner" d="M8 6h30v14H8z"/></svg>Weak entity
+        </button>
+        <button class="tbtn" data-tool="relationship" aria-pressed="false" title="Then click the paper to place it. (R)">
+          <svg viewBox="0 0 46 26" aria-hidden="true"><path class="hole" d="M23 2l20 11-20 11L3 13z"/></svg>Relationship
+        </button>
+        <button class="tbtn" data-tool="identifying-rel" aria-pressed="false" title="Then click the paper to place it. (I)">
+          <svg viewBox="0 0 46 26" aria-hidden="true"><path class="hole" d="M23 1l22 12-22 12L1 13z"/><path class="inner" d="M23 6l13 7-13 7-13-7z"/></svg>Identifying
+        </button>
+      </div>
+      <div class="cmds">
+        <button class="cmd" id="undo-btn" title="Ctrl/Cmd+Z" disabled>Undo</button>
+        <button class="cmd" id="redo-btn" title="Ctrl/Cmd+Shift+Z" disabled>Redo</button>
+        <button class="cmd" id="delete-btn" title="Delete the selection (Del)">Delete</button>
+        <button class="cmd" id="layout-btn" title="Arrange the whole diagram (L)">Arrange</button>
+        <span class="gap"></span>
+        <details class="tmenu">
+          <summary class="cmd">File</summary>
+          <div class="tmenu-list">
+            <button id="open-btn">Open a file&hellip;</button>
+            <button id="save-btn">Save as .json</button>
+            <button id="import-btn">Import CREATE TABLE&hellip;</button>
+            <span class="tmenu-head">Examples</span>
+            <button class="example-btn" data-sample="university">University</button>
+            <button class="example-btn" data-sample="store">Online store</button>
+            <button class="example-btn" id="example-btn" data-sample="mlb">MLB baseball</button>
+            <span class="tmenu-sep"></span>
+            <button id="clear-btn">Clear the paper</button>
+          </div>
+        </details>
+        <details class="tmenu">
+          <summary class="cmd">Export</summary>
+          <div class="tmenu-list">
+            <button id="export-png-btn">PNG image</button>
+            <button id="copy-png-btn">Copy as image</button>
+            <button id="export-svg-btn">SVG image</button>
+            <button id="export-sql-btn">SQL tables</button>
+            <button id="print-btn">Print&hellip;</button>
+            <span class="tmenu-sep"></span>
+            <label class="tmenu-check"><input type="checkbox" id="export-title"> Add the title block</label>
+            <label class="tmenu-check" title="Images come out on white unless this is on and the blueprint theme is showing"><input type="checkbox" id="export-dark"> Use on-screen colors</label>
+          </div>
+        </details>
+        <button class="cmd" id="help-btn" title="Keyboard shortcuts (?)">Keys</button>
+        <button class="cmd" id="theme-btn">Theme</button>
+      </div>
+      <input type="file" id="open-input" accept=".json,.sql,.txt,application/json,text/plain" hidden>
     </div>
 
     <div id="workspace">
       <div id="canvas-wrap">
-        <svg id="canvas" xmlns="http://www.w3.org/2000/svg" tabindex="0" role="application"
-             aria-label="Diagram canvas. Arrow keys move the selected element, ] and [ step through elements, Delete removes it.">
+        <svg id="canvas" class="er-svg" xmlns="http://www.w3.org/2000/svg" tabindex="0" role="application"
+             aria-label="Diagram. Press ] and [ to step through elements, arrow keys to move one, Enter to rename it, Delete to remove it. Press E, W, R or I and then Enter to add one.">
           <defs>
-            <pattern id="grid" width="20" height="20" patternUnits="userSpaceOnUse">
-              <path class="grid-line" d="M 20 0 L 0 0 0 20" fill="none" stroke="#e0e0e0" stroke-width="0.5"/>
+            <pattern id="grid" width="100" height="100" patternUnits="userSpaceOnUse">
+              <path class="grid-line" d="M20 0v100M40 0v100M60 0v100M80 0v100M0 20h100M0 40h100M0 60h100M0 80h100" fill="none" stroke-width="0.6"/>
+              <path class="grid-major" d="M0 0v100M0 0h100" fill="none" stroke-width="1.4"/>
             </pattern>
           </defs>
           <rect id="grid-bg" x="-10000" y="-10000" width="30000" height="30000" fill="url(#grid)"/>
@@ -95,80 +92,110 @@
           <g id="elements-layer"></g>
           <g id="overlay-layer"></g>
         </svg>
-        <div id="zoom-controls">
-          <button class="zbtn" id="zoom-in-btn" title="Zoom in (+)" aria-label="Zoom in">+</button>
-          <button class="zbtn" id="zoom-out-btn" title="Zoom out (-)" aria-label="Zoom out">&minus;</button>
-          <button class="zbtn" id="zoom-fit-btn" title="Fit diagram (Space)" aria-label="Fit diagram to view">Fit</button>
+        <div id="title-block">
+          <div class="tb-title">
+            <label for="doc-title">Title</label>
+            <input id="doc-title" type="text" maxlength="80" placeholder="Untitled" autocomplete="off" spellcheck="false">
+          </div>
+          <div class="tb-count"><span class="tb-small">Contents</span><span id="doc-count"></span></div>
+          <div class="tb-scale">
+            <span class="tb-small">Scale</span>
+            <button id="zoom-out-btn" title="Zoom out (-)" aria-label="Zoom out">&minus;</button>
+            <output id="zoom-level">100%</output>
+            <button id="zoom-in-btn" title="Zoom in (+)" aria-label="Zoom in">+</button>
+            <button id="zoom-fit-btn" title="Fit the diagram to the window (Space)">Fit</button>
+          </div>
         </div>
         <div id="status" role="status" aria-live="polite"></div>
       </div>
 
-      <div id="resize-handle" title="Drag to resize panel"></div>
+      <div id="resize-handle" title="Drag to resize"></div>
 
       <div id="side-panel">
         <div id="props-section">
-          <h3>Properties</h3>
+          <h2 id="props-title">Checks</h2>
           <div id="props-content"></div>
         </div>
-        <div id="text-resize-handle" title="Drag to resize text area"></div>
+        <div id="text-resize-handle" title="Drag to resize"></div>
         <div id="text-section" class="collapsed">
-          <h3 id="text-toggle" role="button" tabindex="0" aria-expanded="false"><span class="toggle-arrow" aria-hidden="true">&#9654;</span> Code</h3>
+          <h2 id="text-toggle" role="button" tabindex="0" aria-expanded="false">Text and SQL</h2>
           <div id="tab-bar" role="tablist">
-            <button class="tab-btn active" data-tab="er" role="tab" aria-selected="true">ER Notation</button>
-            <button class="tab-btn" data-tab="schema" role="tab" aria-selected="false">DB Schema</button>
-            <button class="small-btn" id="render-btn" title="Parse ER notation and replace the diagram">Render</button>
+            <button class="tab-btn active" data-tab="er" role="tab" aria-selected="true">ER notation</button>
+            <button class="tab-btn" data-tab="schema" role="tab" aria-selected="false">SQL</button>
+            <button class="prop-btn" id="render-btn" title="Replace the diagram with what this text describes">Draw this</button>
           </div>
           <div class="tab-pane active" id="pane-er">
             <textarea id="er-input" spellcheck="false" aria-label="ER notation" placeholder="ENTITY Student: *id, name, {email}, age()&#10;WEAK Grade: ~term, letter&#10;IDENT earns (Student, Grade) 1:N partial/total"></textarea>
-            <button class="copy-btn" data-target="er-input" title="Copy to clipboard">Copy</button>
+            <p id="draft-note" hidden>Not drawn yet. <button class="link" id="draft-drop">Go back to the diagram's text</button></p>
+            <button class="copy-btn" data-target="er-input">Copy</button>
           </div>
           <div class="tab-pane" id="pane-schema">
-            <textarea id="schema-output" spellcheck="false" readonly aria-label="Generated SQL schema" placeholder="SQL schema auto-generates from the diagram..."></textarea>
-            <button class="copy-btn" data-target="schema-output" title="Copy to clipboard">Copy</button>
+            <textarea id="schema-output" spellcheck="false" readonly aria-label="SQL for this diagram" placeholder="The CREATE TABLE script for your diagram appears here."></textarea>
+            <button class="copy-btn" data-target="schema-output">Copy</button>
           </div>
         </div>
       </div>
     </div>
   </div>
 
-  <dialog id="help" aria-labelledby="help-title">
-    <div class="help-head">
-      <h2 id="help-title">Keyboard shortcuts</h2>
-      <button class="help-close" id="help-close" aria-label="Close">&times;</button>
+  <dialog id="import" aria-labelledby="import-title">
+    <div class="dlg-head">
+      <h2 id="import-title">Import CREATE TABLE statements</h2>
+      <button class="dlg-close" aria-label="Close">&times;</button>
     </div>
-    <div class="help-cols">
+    <div class="dlg-body">
+      <p>Paste a script from MySQL, Postgres, SQLite or SQL Server. Foreign keys become relationships, and a table that only joins others becomes a many-to-many. It replaces what's on the paper; Undo brings that back.</p>
+      <textarea id="import-sql" spellcheck="false" aria-label="SQL script" placeholder="CREATE TABLE student (&#10;  student_id INT PRIMARY KEY,&#10;  name VARCHAR(80)&#10;);"></textarea>
+      <p id="import-say" role="alert"></p>
+      <div class="dlg-row">
+        <label class="prop-btn file-btn">Choose a .sql file<input type="file" id="import-file" accept=".sql,.txt,text/plain"></label>
+        <button class="prop-btn main" id="import-go">Draw it</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="help" aria-labelledby="help-title">
+    <div class="dlg-head">
+      <h2 id="help-title">Keyboard shortcuts</h2>
+      <button class="dlg-close" aria-label="Close">&times;</button>
+    </div>
+    <div class="dlg-body help-cols">
       <table class="help-table">
         <tr><th colspan="2">Tools</th></tr>
         <tr><td><kbd>V</kbd></td><td>Select</td></tr>
         <tr><td><kbd>C</kbd></td><td>Connect: click two elements</td></tr>
         <tr><td><kbd>E</kbd> <kbd>W</kbd></td><td>Entity, weak entity</td></tr>
         <tr><td><kbd>R</kbd> <kbd>I</kbd></td><td>Relationship, identifying relationship</td></tr>
+        <tr><td><kbd>Enter</kbd></td><td>Place the shape, pick an end of a line, or rename</td></tr>
         <tr><td><kbd>Esc</kbd></td><td>Deselect and go back to Select</td></tr>
         <tr><th colspan="2">Selecting</th></tr>
         <tr><td><kbd>Shift</kbd>+click</td><td>Add to or remove from the selection</td></tr>
-        <tr><td><kbd>Shift</kbd>+drag</td><td>Box-select on empty canvas</td></tr>
+        <tr><td><kbd>Shift</kbd>+drag</td><td>Box-select on empty paper</td></tr>
         <tr><td><kbd>Ctrl/Cmd</kbd>+<kbd>A</kbd></td><td>Select everything</td></tr>
         <tr><td><kbd>[</kbd> <kbd>]</kbd></td><td>Step through elements</td></tr>
         <tr><td>Double-click</td><td>Rename</td></tr>
       </table>
       <table class="help-table">
         <tr><th colspan="2">Editing</th></tr>
-        <tr><td>Arrows</td><td>Move the selection 10px, <kbd>Shift</kbd> for 50px</td></tr>
+        <tr><td>Arrows</td><td>Move the selection, <kbd>Shift</kbd> for bigger steps</td></tr>
         <tr><td><kbd>Delete</kbd></td><td>Delete the selection</td></tr>
         <tr><td><kbd>Ctrl/Cmd</kbd>+<kbd>D</kbd></td><td>Duplicate</td></tr>
         <tr><td><kbd>Ctrl/Cmd</kbd>+<kbd>Z</kbd></td><td>Undo</td></tr>
         <tr><td><kbd>Ctrl/Cmd</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd></td><td>Redo</td></tr>
-        <tr><td><kbd>L</kbd></td><td>Auto-layout the whole diagram</td></tr>
+        <tr><td><kbd>L</kbd></td><td>Arrange the whole diagram</td></tr>
         <tr><th colspan="2">View</th></tr>
         <tr><td><kbd>Space</kbd></td><td>Fit the diagram to the window</td></tr>
         <tr><td><kbd>+</kbd> <kbd>&minus;</kbd></td><td>Zoom, or scroll / pinch</td></tr>
-        <tr><td>Drag empty canvas</td><td>Pan (right or middle button works anywhere)</td></tr>
+        <tr><td>Drag the paper</td><td>Pan (right or middle button works anywhere)</td></tr>
         <tr><td><kbd>?</kbd></td><td>This sheet</td></tr>
       </table>
     </div>
   </dialog>
   <script src="mlb.js?v=2"></script>
-  <script src="samples.js?v=1"></script>
-  <script src="app.js?v=2"></script>
+  <script src="samples.js?v=2"></script>
+  <script src="notation.js?v=1"></script>
+  <script src="sql.js?v=1"></script>
+  <script src="layout.js?v=1"></script>
+  <script src="app.js?v=3"></script>
 </body>
 </html>

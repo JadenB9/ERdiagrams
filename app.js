@@ -8,15 +8,24 @@
   const DIAMOND_W = 140;
   const DIAMOND_H = 70;
   const IDENT_PAD = 6;
-  const MIN_VIEW_W = 300;
-  const MAX_VIEW_W = 12000;
+  const MIN_VIEW_W = 200;
+  const MAX_VIEW_W = 40000;
   const TYPES = ['entity', 'weak-entity', 'relationship', 'identifying-rel'];
+  const LETTERING = '"National Park", "Segoe UI", system-ui, sans-serif';
   const SQL_TYPES = ['INT', 'SERIAL', 'VARCHAR', 'TEXT', 'DATE', 'TIMESTAMP', 'DECIMAL', 'BOOLEAN', 'FLOAT'];
+
+  // Ink and pencil shading as presentation attributes, so exported files come out on white.
+  const INK = '#22313f';
+  const PAPER = {
+    shape: { fill: '#fffffc' }, hdr: { fill: '#d3e2ee' }, rel: { fill: '#f7e6b5' },
+    soft: { fill: '#46535f' }, 'attr-box': { stroke: '#7a8791' }
+  };
 
   const state = {
     elements: [],
     connections: [],
     nextId: 1,
+    title: '',
     selectedId: null,
     selectedIds: [],
     selectedConnId: null,
@@ -36,14 +45,17 @@
   const pointers = new Map();
   let lastTap = { id: null, at: 0 };
   let statusTimer = null;
-  let svg, elemLayer, connLayer, overlayLayer, propsContent, erInput, schemaOutput;
+  let report = null;  // what the last import or Draw couldn't use, shown in the side panel
+  let svg, elemLayer, connLayer, overlayLayer, propsTitle, propsContent, erInput, schemaOutput, titleInput;
 
   function init() {
     svg = document.getElementById('canvas');
     elemLayer = document.getElementById('elements-layer');
     connLayer = document.getElementById('connections-layer');
     overlayLayer = document.getElementById('overlay-layer');
+    propsTitle = document.getElementById('props-title');
     propsContent = document.getElementById('props-content');
+    titleInput = document.getElementById('doc-title');
     erInput = document.getElementById('er-input');
     schemaOutput = document.getElementById('schema-output');
 
@@ -55,15 +67,27 @@
     setupTextToggle();
     setupTabs();
     setupTextResize();
-    setupHelp();
+    setupDialog('help', 'help-btn');
+    setupImport();
+    setupTitle();
     window.addEventListener('resize', updateViewBox);
     updateViewBox();
+    let draft = null;
+    try { draft = localStorage.getItem('erDraft'); } catch (e) {}
     loadState();
+    setupDraft(draft);
     history.last = docSnapshot();
     updateUndoButtons();
     updateThemeButton();
+    showTitle();
     showDefaultProps();
-    if (state.elements.length) centerView();
+    centerView();
+    // boxes are sized to their lettering, so measure again once the font is in
+    if (document.fonts && document.fonts.load) {
+      Promise.all([document.fonts.load('13px "National Park"'), document.fonts.load('600 13px "National Park"')])
+        .then(() => { measured.clear(); render(); }, () => {});
+    }
+    window.addEventListener('beforeprint', () => { if (state.elements.length) centerView(); });
   }
 
   function setupResizeHandle() {
@@ -102,12 +126,41 @@
     }, 'y');
   }
 
-  function setupHelp() {
-    const dlg = document.getElementById('help');
-    document.getElementById('help-btn').addEventListener('click', () => dlg.showModal());
-    document.getElementById('help-close').addEventListener('click', () => dlg.close());
+  function setupDialog(id, opener) {
+    const dlg = document.getElementById(id);
+    document.getElementById(opener).addEventListener('click', () => dlg.showModal());
+    dlg.querySelector('.dlg-close').addEventListener('click', () => dlg.close());
     // a click on the backdrop lands on the dialog element itself
     dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });
+    return dlg;
+  }
+
+  function setupImport() {
+    const dlg = setupDialog('import', 'import-btn');
+    const box = document.getElementById('import-sql');
+    const say = document.getElementById('import-say');
+    dlg.addEventListener('close', () => { say.textContent = ''; });
+    document.getElementById('import-go').addEventListener('click', () => {
+      const problem = importSQL(box.value);
+      say.textContent = problem || '';
+      if (!problem) { box.value = ''; dlg.close(); }
+    });
+    document.getElementById('import-file').addEventListener('change', e => {
+      const file = e.target.files[0];
+      e.target.value = '';
+      if (file) readText(file, text => { box.value = text; say.textContent = ''; }, msg => { say.textContent = msg; });
+    });
+    const wrap = document.getElementById('canvas-wrap');
+    wrap.addEventListener('dragover', e => { if ([...e.dataTransfer.types].includes('Files')) e.preventDefault(); });
+    wrap.addEventListener('drop', e => {
+      const file = e.dataTransfer.files[0];
+      if (file) { e.preventDefault(); openAny(file); }
+    });
+  }
+
+  function setupTitle() {
+    titleInput.addEventListener('input', () => { state.title = titleInput.value.slice(0, 80); saveState('title'); });
+    titleInput.addEventListener('keydown', e => { if (e.key === 'Enter') titleInput.blur(); });
   }
 
   // Shared pointer logic for the two panel splitters (mouse, pen or touch).
@@ -140,14 +193,20 @@
     document.getElementById('redo-btn').addEventListener('click', redo);
     document.getElementById('delete-btn').addEventListener('click', deleteSelected);
     document.getElementById('layout-btn').addEventListener('click', autoLayout);
-    document.getElementById('render-btn').addEventListener('click', parseAndRender);
+    document.getElementById('render-btn').addEventListener('click', () => parseAndRender());
     document.getElementById('export-png-btn').addEventListener('click', exportPNG);
     document.getElementById('export-svg-btn').addEventListener('click', exportSVG);
     document.getElementById('export-sql-btn').addEventListener('click', exportSQL);
-    const darkBox = document.getElementById('export-dark');
-    try { darkBox.checked = localStorage.getItem('erExportDark') === '1'; } catch (e) {}
-    darkBox.addEventListener('change', () => {
-      try { localStorage.setItem('erExportDark', darkBox.checked ? '1' : '0'); } catch (e) {}
+    const copyBtn = document.getElementById('copy-png-btn');
+    if (navigator.clipboard && navigator.clipboard.write && window.ClipboardItem) copyBtn.addEventListener('click', copyPNG);
+    else copyBtn.hidden = true;
+    document.getElementById('print-btn').addEventListener('click', () => window.print());
+    [['export-dark', 'erExportDark'], ['export-title', 'erExportTitle']].forEach(([id, key]) => {
+      const box = document.getElementById(id);
+      try { box.checked = localStorage.getItem(key) === '1'; } catch (e) {}
+      box.addEventListener('change', () => {
+        try { localStorage.setItem(key, box.checked ? '1' : '0'); } catch (e) {}
+      });
     });
     document.getElementById('save-btn').addEventListener('click', saveFile);
     document.getElementById('open-btn').addEventListener('click', () => document.getElementById('open-input').click());
@@ -157,7 +216,7 @@
         const sample = ER_SAMPLES[btn.dataset.sample];
         if (!sample) return;
         erInput.value = sample.text();
-        parseAndRender();
+        parseAndRender(sample.name);
       });
     });
     document.getElementById('theme-btn').addEventListener('click', toggleTheme);
@@ -171,6 +230,9 @@
       state.connections = [];
       clearSelection();
       state.nextId = 1;
+      state.title = '';
+      report = null;
+      showTitle();
       render();
       showDefaultProps();
       saveState();
@@ -204,7 +266,7 @@
       b.classList.toggle('active', on);
       b.setAttribute('aria-pressed', String(on));
     });
-    svg.className.baseVal = '';
+    [...svg.classList].filter(c => c.startsWith('tool-')).forEach(c => svg.classList.remove(c));
     if (tool !== 'select') svg.classList.add('tool-' + tool);
     render();
   }
@@ -226,8 +288,8 @@
   function updateThemeButton() {
     const btn = document.getElementById('theme-btn');
     const light = isLightTheme();
-    btn.setAttribute('aria-label', light ? 'Switch to dark theme' : 'Switch to light theme');
-    btn.title = light ? 'Switch to dark theme' : 'Switch to light theme';
+    btn.textContent = light ? 'Blueprint' : 'Paper';
+    btn.title = light ? 'Switch to the dark theme' : 'Switch to the light theme';
   }
 
   function setStatus(msg, isError) {
@@ -465,28 +527,31 @@
     const r = svg.getBoundingClientRect();
     if (r.width > 0 && r.height > 0) v.h = v.w * r.height / r.width;
     svg.setAttribute('viewBox', `${v.x} ${v.y} ${v.w} ${v.h}`);
+    // the paper goes on forever: the grid rectangle just follows the view
+    const grid = document.getElementById('grid-bg');
+    grid.setAttribute('x', v.x - 1); grid.setAttribute('y', v.y - 1);
+    grid.setAttribute('width', v.w + 2); grid.setAttribute('height', v.h + 2);
+    svg.classList.toggle('far', r.width / v.w < 0.4);
+    document.getElementById('zoom-level').textContent = Math.round(r.width / v.w * 100) + '%';
   }
 
   function centerView() {
+    const r = svg.getBoundingClientRect();
+    const width = r.width || 1000, height = r.height || 700;
     if (state.elements.length === 0) {
-      state.viewBox = { x: -100, y: -50, w: 1800, h: 1200 };
+      state.viewBox = { x: 0, y: 0, w: width, h: height };
       updateViewBox();
       return;
     }
     const b = diagramBounds();
-    const pad = 80;
-    const cw = b.maxX - b.minX + pad * 2;
-    const ch = b.maxY - b.minY + pad * 2;
-    const r = svg.getBoundingClientRect();
-    const aspect = r.width && r.height ? r.width / r.height : 1.5;
-    let vw, vh;
-    if (cw / ch > aspect) { vw = cw; vh = cw / aspect; }
-    else { vh = ch; vw = ch * aspect; }
-    vw = Math.max(vw, MIN_VIEW_W);
+    const pad = Math.min(60, width / 14);
+    const foot = document.getElementById('title-block').offsetHeight + 12;
+    // diagram units per pixel; a small diagram isn't blown up past 140%
+    const k = Math.max((b.maxX - b.minX) / (width - pad * 2), (b.maxY - b.minY) / Math.max(60, height - pad * 2 - foot), 1 / 1.4);
     state.viewBox = {
-      x: b.minX - pad - (vw - cw) / 2,
-      y: b.minY - pad - (vh - ch) / 2,
-      w: vw, h: vh
+      x: (b.minX + b.maxX) / 2 - width * k / 2,
+      y: (b.minY + b.maxY) / 2 - (height - foot) * k / 2,
+      w: width * k, h: height * k
     };
     updateViewBox();
   }
@@ -531,14 +596,19 @@
   }
 
   // ==================== TEXT MEASURING ====================
-  let measureCtx = null, measureFont = '';
+  const measured = new Map();
+  let measureCtx = null;
   function textWidth(text, size, weight) {
-    if (!measureCtx) {
-      measureCtx = document.createElement('canvas').getContext('2d');
-      measureFont = getComputedStyle(document.body).fontFamily;
+    const key = size + '|' + (weight || '') + '|' + text;
+    let w = measured.get(key);
+    if (w === undefined) {
+      if (!measureCtx) measureCtx = document.createElement('canvas').getContext('2d');
+      measureCtx.font = `${weight || 'normal'} ${size}px ${LETTERING}`;
+      w = measureCtx.measureText(String(text)).width;
+      if (measured.size > 5000) measured.clear();
+      measured.set(key, w);
     }
-    measureCtx.font = `italic ${weight || 'normal'} ${size}px ${measureFont}`;
-    return measureCtx.measureText(String(text)).width;
+    return w;
   }
 
   function attrLabel(attr) {
@@ -550,19 +620,19 @@
 
   // Entities grow to fit long names instead of letting text spill out the side.
   function entityWidth(el) {
-    let w = Math.max(ENTITY_WIDTH, textWidth(el.name, 13, 600) + 24);
-    (el.attributes || []).forEach(a => { w = Math.max(w, textWidth(attrLabel(a), 12) + 22); });
+    let w = Math.max(ENTITY_WIDTH, textWidth(el.name, 14, 600) + 24);
+    (el.attributes || []).forEach(a => { w = Math.max(w, textWidth(attrLabel(a), 13) + 22); });
     return Math.ceil(w / 10) * 10;
   }
 
   function relAttrWidth(attr) {
-    return Math.max(textWidth(attr.name, 10) + 16, 70);
+    return Math.max(textWidth(attrLabel(attr), 12) + 16, 70);
   }
 
   // A diamond narrows above and below its centre line, so a long name needs
   // more than its own width of room.
   function diamondWidth(el) {
-    return Math.max(DIAMOND_W, Math.ceil((textWidth(el.name, 11) * 1.2 + 30) / 10) * 10);
+    return Math.max(DIAMOND_W, Math.ceil((textWidth(el.name, 13) * 1.35 + 30) / 10) * 10);
   }
 
   // ==================== KEYBOARD ====================
@@ -572,8 +642,7 @@
       const typing = t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA' || t.isContentEditable;
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
-      const help = document.getElementById('help');
-      if (help.open) return;  // the sheet closes itself on Escape; nothing else should fire
+      if (document.querySelector('dialog[open]')) return;  // dialogs close themselves on Escape; nothing else should fire
 
       if (mod && !e.altKey && (key === 'z' || key === 'y')) {
         if (typing) return;  // leave text fields their own undo
@@ -612,10 +681,12 @@
         zoomAt(1.25);
       } else if (key === ']' || key === '[') {
         cycleSelection(key === ']' ? 1 : -1);
+      } else if (key === 'Enter') {
+        e.preventDefault(); enterOnCanvas();
       } else if (key === 'l') {
         autoLayout();
       } else if (key === '?') {
-        help.showModal();
+        document.getElementById('help').showModal();
       } else if (nudge[key] && state.selectedIds.length) {
         e.preventDefault();
         const step = e.shiftKey ? 50 : 10;
@@ -628,6 +699,24 @@
         saveState('nudge-' + state.selectedIds.join(','));
       }
     });
+  }
+
+  // Enter does with the keyboard what a click on the canvas does with the mouse.
+  function enterOnCanvas() {
+    if (state.tool === 'connect') {
+      if (state.selectedId !== null) handleConnectClick(state.selectedId);
+      else setStatus('Pick an element with ] first');
+    } else if (state.tool !== 'select') {
+      const v = state.viewBox;
+      const at = { x: v.x + v.w / 2 - 80, y: v.y + v.h / 2 - 40 };
+      const busy = () => state.elements.some(el => Math.abs(el.x - at.x) < 40 && Math.abs(el.y - at.y) < 40);
+      while (busy()) { at.x += 40; at.y += 40; }
+      placeElement(state.tool, at.x, at.y);
+      setTool('select');
+      focusNameField();
+    } else if (state.selectedId !== null) {
+      focusNameField();
+    }
   }
 
   function cycleSelection(dir) {
@@ -643,17 +732,24 @@
   function getElement(id) { return state.elements.find(e => e.id === id); }
   function getConnection(id) { return state.connections.find(c => c.id === id); }
 
-  function newAttr(name, pk) {
-    return { name, pk: !!pk, discriminator: false, multivalued: false, derived: false, dataType: '' };
+  const newAttr = ERNotation.newAttr;
+
+  function freshName(type) {
+    const base = isEntity({ type }) ? 'Entity' : 'Rel';
+    const taken = new Set(state.elements.map(el => el.name));
+    let name = base;
+    for (let i = 2; taken.has(name); i++) name = base + i;
+    return name;
   }
 
   function placeElement(type, x, y) {
     const el = {
       id: state.nextId++, type, x: Math.round(x / 10) * 10, y: Math.round(y / 10) * 10,
-      name: isEntity({ type }) ? 'Entity' : 'Rel',
+      name: freshName(type),
       attributes: []
     };
-    if (isEntity(el)) el.attributes.push(newAttr('id', true));
+    if (type === 'entity') el.attributes.push(newAttr('id', true));
+    if (type === 'weak-entity') el.attributes.push({ ...newAttr('no'), discriminator: true });
     state.elements.push(el);
     selectElement(el.id);
     render(); saveState();
@@ -795,7 +891,17 @@
 
   function renderConnections() {
     while (connLayer.firstChild) connLayer.removeChild(connLayer.firstChild);
-    state.connections.forEach(c => { const g = renderConnection(c); if (g) connLayer.appendChild(g); });
+    // two lines between the same pair (an entity related to itself) are drawn side by side
+    const pairs = new Map();
+    state.connections.forEach(c => {
+      const key = Math.min(c.fromId, c.toId) + '-' + Math.max(c.fromId, c.toId);
+      if (!pairs.has(key)) pairs.set(key, []);
+      pairs.get(key).push(c);
+    });
+    pairs.forEach(list => list.forEach((c, i) => {
+      const g = renderConnection(c, (i - (list.length - 1) / 2) * 28);
+      if (g) connLayer.appendChild(g);
+    }));
   }
 
   function renderElement(el) {
@@ -815,19 +921,19 @@
     const totalH = HEADER_HEIGHT + bodyH;
     const w = entityWidth(el);
     if (el.type === 'weak-entity')
-      createSVG('rect', { class: 'shape', x: -3, y: -3, width: w + 6, height: totalH + 6, fill: 'white', stroke: '#333', 'stroke-width': 1.5, rx: 1 }, g);
-    createSVG('rect', { class: 'shape', x: 0, y: 0, width: w, height: totalH, fill: 'white', stroke: '#333', 'stroke-width': 1.5, rx: 1 }, g);
-    createSVG('rect', { class: 'hdr', x: 0, y: 0, width: w, height: HEADER_HEIGHT, fill: '#B8D4E8', stroke: 'none', rx: 1 }, g);
-    createSVG('line', { class: 'ink', x1: 0, y1: HEADER_HEIGHT, x2: w, y2: HEADER_HEIGHT, stroke: '#333', 'stroke-width': 1 }, g);
+      createSVG('rect', { class: 'shape', x: -3, y: -3, width: w + 6, height: totalH + 6, fill: PAPER.shape.fill, stroke: INK, 'stroke-width': 1.4 }, g);
+    createSVG('rect', { class: 'shape', x: 0, y: 0, width: w, height: totalH, fill: PAPER.shape.fill, stroke: INK, 'stroke-width': 1.4 }, g);
+    createSVG('rect', { class: 'hdr', x: 0.7, y: 0.7, width: w - 1.4, height: HEADER_HEIGHT - 0.7, fill: PAPER.hdr.fill, stroke: 'none' }, g);
+    createSVG('line', { class: 'ink', x1: 0, y1: HEADER_HEIGHT, x2: w, y2: HEADER_HEIGHT, stroke: INK, 'stroke-width': 1 }, g);
     createSVG('text', { class: 'lbl', x: w / 2, y: HEADER_HEIGHT / 2 + 1, 'text-anchor': 'middle', 'dominant-baseline': 'middle',
-      'font-size': '13px', 'font-style': 'italic', 'font-weight': '600', fill: '#222' }, g).textContent = el.name;
+      'font-size': '14px', 'font-weight': '600', fill: INK }, g).textContent = el.name;
     attrs.forEach((attr, i) => {
       const y = HEADER_HEIGHT + 15 + i * ATTR_HEIGHT;
       const dn = attrLabel(attr);
-      createSVG('text', { class: 'lbl', x: 10, y, 'font-size': '12px', fill: '#333', 'font-style': 'italic' }, g).textContent = dn;
+      createSVG('text', { class: 'lbl', x: 10, y, 'font-size': '13px', fill: INK }, g).textContent = dn;
       if (attr.pk || attr.discriminator) {
         // measured, so the underline matches the word instead of guessing 7px a letter
-        const line = { class: 'ink', x1: 10, y1: y + 3, x2: 10 + textWidth(dn, 12), y2: y + 3, stroke: '#333', 'stroke-width': 1 };
+        const line = { class: 'ink', x1: 10, y1: y + 3, x2: 10 + textWidth(dn, 13), y2: y + 3, stroke: INK, 'stroke-width': 1 };
         if (attr.discriminator && !attr.pk) line['stroke-dasharray'] = '4,2';
         createSVG('line', line, g);
       }
@@ -840,19 +946,19 @@
     const pts = `${hw},0 ${dw},${hh} ${hw},${DIAMOND_H} 0,${hh}`;
     if (el.type === 'identifying-rel') {
       const op = `${hw},${-IDENT_PAD} ${dw + IDENT_PAD},${hh} ${hw},${DIAMOND_H + IDENT_PAD} ${-IDENT_PAD},${hh}`;
-      createSVG('polygon', { class: 'rel', points: op, fill: '#D4E8D4', stroke: '#333', 'stroke-width': 1.5 }, g);
+      createSVG('polygon', { class: 'rel', points: op, fill: PAPER.rel.fill, stroke: INK, 'stroke-width': 1.4 }, g);
     }
-    createSVG('polygon', { class: 'rel', points: pts, fill: '#D4E8D4', stroke: '#333', 'stroke-width': 1.5 }, g);
+    createSVG('polygon', { class: 'rel', points: pts, fill: PAPER.rel.fill, stroke: INK, 'stroke-width': 1.4 }, g);
     createSVG('text', { class: 'lbl', x: hw, y: hh + 1, 'text-anchor': 'middle', 'dominant-baseline': 'middle',
-      'font-size': '11px', 'font-style': 'italic', fill: '#222' }, g).textContent = el.name;
+      'font-size': '13px', fill: INK }, g).textContent = el.name;
     (el.attributes || []).forEach((attr, i) => {
       const ay = DIAMOND_H + 15 + i * 20;
       // the boxes stack edge to edge, so only the first needs a tether
-      if (i === 0) createSVG('line',{ class: 'ink', x1: hw, y1: DIAMOND_H, x2: hw, y2: ay - 8, stroke: '#666', 'stroke-width': 1, 'stroke-dasharray': '4,3' }, g);
+      if (i === 0) createSVG('line',{ class: 'ink', x1: hw, y1: DIAMOND_H, x2: hw, y2: ay - 8, stroke: INK, 'stroke-width': 1, 'stroke-dasharray': '4,3' }, g);
       const aw = relAttrWidth(attr);
-      createSVG('rect', { class: 'attr-box', x: hw - aw / 2, y: ay - 12, width: aw, height: 20, fill: 'white', stroke: '#666', 'stroke-width': 1, rx: 2 }, g);
+      createSVG('rect', { class: 'attr-box', x: hw - aw / 2, y: ay - 12, width: aw, height: 20, fill: PAPER.shape.fill, stroke: PAPER['attr-box'].stroke, 'stroke-width': 1 }, g);
       createSVG('text', { class: 'soft', x: hw, y: ay + 1, 'text-anchor': 'middle', 'dominant-baseline': 'middle',
-        'font-size': '10px', 'font-style': 'italic', fill: '#444' }, g).textContent = attr.name;
+        'font-size': '12px', fill: PAPER.soft.fill }, g).textContent = attrLabel(attr);
     });
   }
 
@@ -877,20 +983,50 @@
     return { x: c.x + dx * t, y: c.y + dy * t };
   }
 
-  function renderConnection(conn) {
+  function insideShape(el, x, y) {
+    const c = getElementCenter(el);
+    if (!isEntity(el)) {
+      const pad = el.type === 'identifying-rel' ? IDENT_PAD : 0;
+      return Math.abs(x - c.x) / (diamondWidth(el) / 2 + pad) + Math.abs(y - c.y) / (DIAMOND_H / 2 + pad) <= 1;
+    }
+    const b = elemBox(el);
+    return x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h;
+  }
+
+  // Where a line that starts inside el and heads for (x, y) leaves its outline.
+  function leaveShape(el, from, to) {
+    let lo = 0, hi = 1;
+    for (let i = 0; i < 24; i++) {
+      const t = (lo + hi) / 2;
+      if (insideShape(el, from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t)) lo = t; else hi = t;
+    }
+    return { x: from.x + (to.x - from.x) * lo, y: from.y + (to.y - from.y) * lo };
+  }
+
+  function renderConnection(conn, shift) {
     const fromEl = getElement(conn.fromId), toEl = getElement(conn.toId);
     if (!fromEl || !toEl) return null;
-    const fc = getElementCenter(fromEl), tc = getElementCenter(toEl);
-    const fp = getEdgePt(fromEl, tc.x, tc.y), tp = getEdgePt(toEl, fc.x, fc.y);
+    let fc = getElementCenter(fromEl), tc = getElementCenter(toEl);
+    let fp, tp;
+    if (shift) {
+      // the same side of the pair whichever way each line was drawn
+      const flip = conn.fromId < conn.toId ? 1 : -1;
+      const len = Math.hypot(tc.x - fc.x, tc.y - fc.y) || 1;
+      const ox = -(tc.y - fc.y) / len * shift * flip, oy = (tc.x - fc.x) / len * shift * flip;
+      fc = { x: fc.x + ox, y: fc.y + oy }; tc = { x: tc.x + ox, y: tc.y + oy };
+      fp = leaveShape(fromEl, fc, tc); tp = leaveShape(toEl, tc, fc);
+    } else {
+      fp = getEdgePt(fromEl, tc.x, tc.y); tp = getEdgePt(toEl, fc.x, fc.y);
+    }
     const g = createSVG('g', { class: 'er-connection' + (conn.id === state.selectedConnId ? ' selected' : ''), 'data-conn-id': conn.id });
     createSVG('line', { class: 'hit', x1: fp.x, y1: fp.y, x2: tp.x, y2: tp.y, stroke: 'transparent', 'stroke-width': 14 }, g);
     if (conn.isDouble) {
       const dx = tp.x - fp.x, dy = tp.y - fp.y, len = Math.sqrt(dx * dx + dy * dy) || 1;
       const nx = -dy / len * 2.5, ny = dx / len * 2.5;
-      createSVG('line', { class: 'ink', x1: fp.x + nx, y1: fp.y + ny, x2: tp.x + nx, y2: tp.y + ny, stroke: '#333', 'stroke-width': 1.5 }, g);
-      createSVG('line', { class: 'ink', x1: fp.x - nx, y1: fp.y - ny, x2: tp.x - nx, y2: tp.y - ny, stroke: '#333', 'stroke-width': 1.5 }, g);
+      createSVG('line', { class: 'ink', x1: fp.x + nx, y1: fp.y + ny, x2: tp.x + nx, y2: tp.y + ny, stroke: INK, 'stroke-width': 1.4 }, g);
+      createSVG('line', { class: 'ink', x1: fp.x - nx, y1: fp.y - ny, x2: tp.x - nx, y2: tp.y - ny, stroke: INK, 'stroke-width': 1.4 }, g);
     } else {
-      const a = { class: 'ink', x1: fp.x, y1: fp.y, x2: tp.x, y2: tp.y, stroke: '#333', 'stroke-width': 1.5 };
+      const a = { class: 'ink', x1: fp.x, y1: fp.y, x2: tp.x, y2: tp.y, stroke: INK, 'stroke-width': 1.4 };
       if (conn.dashed) a['stroke-dasharray'] = '6,4';
       createSVG('line', a, g);
     }
@@ -900,7 +1036,7 @@
       const mx = (fp.x + tp.x) / 2, my = (fp.y + tp.y) / 2;
       const dx = tp.x - fp.x, dy = tp.y - fp.y, len = Math.sqrt(dx * dx + dy * dy) || 1;
       createSVG('text', { class: 'soft', x: mx + (-dy / len * 14), y: my + (dx / len * 14),
-        'text-anchor': 'middle', 'dominant-baseline': 'middle', 'font-size': '12px', fill: '#666', 'font-weight': '600' }, g).textContent = conn.label;
+        'text-anchor': 'middle', 'dominant-baseline': 'middle', 'font-size': '13px', fill: PAPER.soft.fill, 'font-weight': '600' }, g).textContent = conn.label;
     }
     return g;
   }
@@ -909,223 +1045,125 @@
     const dx = tx - fx, dy = ty - fy, len = Math.sqrt(dx * dx + dy * dy) || 1;
     const ux = dx / len, uy = dy / len, sz = 10;
     const bx = tx - ux * sz, by = ty - uy * sz;
-    createSVG('polygon', { class: 'ink-fill', points: `${tx},${ty} ${bx - uy * sz * 0.5},${by + ux * sz * 0.5} ${bx + uy * sz * 0.5},${by - ux * sz * 0.5}`, fill: '#333' }, parent);
+    createSVG('polygon', { class: 'ink-fill', points: `${tx},${ty} ${bx - uy * sz * 0.5},${by + ux * sz * 0.5} ${bx + uy * sz * 0.5},${by - ux * sz * 0.5}`, fill: INK }, parent);
   }
 
-  // ==================== TEXT PARSER ====================
-  function parseAndRender() {
-    const text = erInput.value;
-    if (!text.trim()) { setStatus('Type or paste some ER notation first.', true); return; }
-    const result = parseERText(text);
-    if (!result.entityCount) {
-      setStatus('No ENTITY or WEAK lines found. ' + (result.problems[0] || ''), true);
-      return;
-    }
-    state.elements = result.elements;
-    state.connections = result.connections;
-    state.nextId = result.nextId;
+  // ==================== TEXT, SQL AND LAYOUT ====================
+  function linesOf(el) { return state.connections.filter(c => c.fromId === el.id || c.toId === el.id); }
+
+  function otherEnd(conn, el) { return getElement(conn.fromId === el.id ? conn.toId : conn.fromId); }
+
+  // The diagram as the plain description that notation.js and sql.js work with.
+  // Two entities with the same name get told apart, or their lines would mix.
+  function describe() {
+    const used = new Set(), nameOf = new Map();
+    const entities = state.elements.filter(isEntity).map(el => {
+      const base = el.name.trim() || 'Unnamed';
+      let name = base;
+      for (let i = 2; used.has(name); i++) name = base + ' ' + i;
+      used.add(name);
+      nameOf.set(el.id, name);
+      return { name, weak: el.type === 'weak-entity', attributes: el.attributes };
+    });
+    const rels = state.elements.filter(el => !isEntity(el)).map(rel => ({
+      name: rel.name.trim() || 'Unnamed', identifying: rel.type === 'identifying-rel', attributes: rel.attributes,
+      ends: linesOf(rel).filter(c => nameOf.has(otherEnd(c, rel).id)).map(c => ({
+        name: nameOf.get(otherEnd(c, rel).id), one: c.fromId === rel.id ? c.arrowTo : c.arrowFrom, total: c.isDouble
+      }))
+    }));
+    return { entities, rels };
+  }
+
+  // The other way round: elements and lines, arranged, from a description.
+  function drawDescription(d, title) {
+    let nextId = 1;
+    const byName = new Map();
+    const elements = d.entities.map(e => {
+      const el = { id: nextId++, type: e.weak ? 'weak-entity' : 'entity', x: 0, y: 0, name: e.name, attributes: e.attributes };
+      byName.set(e.name, el);
+      return el;
+    });
+    const connections = [];
+    d.rels.forEach(r => {
+      const rel = { id: nextId++, type: r.identifying ? 'identifying-rel' : 'relationship', x: 0, y: 0, name: r.name, attributes: r.attributes };
+      elements.push(rel);
+      // an arrow points at each side that can have at most one
+      r.ends.forEach((en, i) => {
+        const ent = byName.get(en.name);
+        connections.push({ id: nextId++, fromId: i ? rel.id : ent.id, toId: i ? ent.id : rel.id,
+          arrowFrom: !i && en.one, arrowTo: !!i && en.one, isDouble: en.total, label: '', dashed: false });
+      });
+    });
+    applyDoc(cleanDoc({ elements, connections, nextId, title: title === undefined ? state.title : title }));
+    arrangeElements();
     clearSelection();
+    showTitle();
     render();
     showDefaultProps();
     centerView();
-    saveState();
-    const summary = `Rendered ${result.entityCount} entities and ${result.relCount} relationships.`;
-    if (result.problems.length) {
-      const more = result.problems.length > 1 ? ` (+${result.problems.length - 1} more)` : '';
-      setStatus(summary + ' Skipped ' + result.problems[0] + more, true);
-    } else {
-      setStatus(summary + ' Undo brings back the old diagram.');
-    }
   }
 
-  // Builds a fresh diagram from the text format without touching state, and
-  // reports lines it couldn't use instead of dropping them silently.
-  function parseERText(text) {
-    const entities = {};
-    const rels = [];
-    const problems = [];
-    let nextId = 1;
-
-    const lines = text.split('\n').map((l, i) => ({ text: l.trim(), num: i + 1 }))
-      .filter(l => l.text && !l.text.startsWith('#'));
-
-    // Pass 1: entities
-    lines.forEach(l => {
-      const m = l.text.match(/^(ENTITY|WEAK)\s+(\w+)\s*(?::\s*(.*))?$/i);
-      if (!m) return;
-      l.used = true;
-      const [, kind, name, attrStr] = m;
-      if (entities[name]) { problems.push(`line ${l.num}: ${name} is defined twice`); return; }
-      entities[name] = { id: nextId++, type: kind.toUpperCase() === 'WEAK' ? 'weak-entity' : 'entity',
-        x: 0, y: 0, name, attributes: parseAttrs(attrStr || '') };
+  function arrangeElements() {
+    // lines run centre to centre, so it's the centres that line up; a relationship's
+    // attributes hang below it and need the same room above
+    const nodes = state.elements.map(el => {
+      const b = elemBox(el), c = getElementCenter(el);
+      return { id: el.id, w: b.w, h: 2 * Math.max(c.y - b.y, b.y + b.h - c.y), dx: c.x - el.x, dy: c.y - el.y };
     });
-
-    // Pass 2: relationships
-    lines.forEach(l => {
-      if (l.used) return;
-      const m = l.text.match(/^(REL|IDENT)\s+(\w+)\s*\(\s*(\w+)\s*,\s*(\w+)\s*\)\s*(\S+)\s+(\S+)(?:\s*\[(.*)\])?$/i);
-      if (!m) { problems.push(`line ${l.num}: "${l.text.slice(0, 40)}" isn't ENTITY, WEAK, REL or IDENT syntax`); return; }
-      const [, relType, name, e1, e2, card, part, attrsStr] = m;
-      if (!/^[1MN]:[1MN]$/i.test(card)) { problems.push(`line ${l.num}: cardinality "${card}" should look like 1:N or M:N`); return; }
-      if (!/^(partial|total)\/(partial|total)$/i.test(part)) { problems.push(`line ${l.num}: participation "${part}" should look like partial/total`); return; }
-      const missing = [e1, e2].filter(n => !entities[n]);
-      if (missing.length) { problems.push(`line ${l.num}: ${name} uses undefined ${missing.join(' and ')}`); return; }
-      const relAttrs = attrsStr ? attrsStr.split(',').map(a => a.trim()).filter(Boolean).map(a => newAttr(a)) : [];
-      rels.push({ relType: relType.toUpperCase(), name, e1, e2, card: card.toUpperCase(), part: part.toLowerCase(), attrs: relAttrs });
-    });
-
-    layoutEntities(entities, rels);
-
-    const elements = Object.values(entities);
-    const connections = [];
-    const placed = [];
-
-    rels.forEach(r => {
-      const e1 = entities[r.e1], e2 = entities[r.e2];
-      const relEl = {
-        id: nextId++,
-        type: r.relType === 'IDENT' ? 'identifying-rel' : 'relationship',
-        x: 0, y: 0, name: r.name, attributes: r.attrs
-      };
-      placeRelationship(relEl, e1, e2, placed);
-      elements.push(relEl);
-
-      // Cardinality (1:N, M:N, N:1, 1:1): an arrow points at each "one" side
-      const [leftCard, rightCard] = r.card.split(':');
-      const [leftPart, rightPart] = r.part.split('/');
-      connections.push({
-        id: nextId++, fromId: e1.id, toId: relEl.id,
-        arrowFrom: leftCard === '1', arrowTo: false,
-        isDouble: leftPart === 'total', label: '', dashed: false
-      });
-      connections.push({
-        id: nextId++, fromId: relEl.id, toId: e2.id,
-        arrowFrom: false, arrowTo: rightCard === '1',
-        isDouble: rightPart === 'total', label: '', dashed: false
-      });
-    });
-
-    return { elements, connections, nextId, problems,
-      entityCount: Object.keys(entities).length, relCount: rels.length };
-  }
-
-  // A relationship sits halfway between its two entities. `placed` remembers
-  // where earlier ones went, so two between the same pair don't stack.
-  function placeRelationship(relEl, e1, e2, placed) {
-    const c1 = getElementCenter(e1), c2 = getElementCenter(e2);
-    const dw = diamondWidth(relEl);
-    let rx = Math.round(((c1.x + c2.x) / 2 - dw / 2) / 10) * 10;
-    let ry = Math.round(((c1.y + c2.y) / 2 - DIAMOND_H / 2) / 10) * 10;
-    // a recursive relationship (both ends on one entity) goes just under it
-    if (e1 === e2) ry = Math.round((elemBox(e1).y + elemBox(e1).h + 60) / 10) * 10;
-    while (placed.some(p => Math.abs(p.x - rx) < DIAMOND_W && Math.abs(p.y - ry) < DIAMOND_H)) ry += DIAMOND_H + 20;
-    placed.push({ x: rx, y: ry });
-    relEl.x = rx; relEl.y = ry;
-  }
-
-  // Strong entities go in a row, each with its weak entities fanned out above
-  // and below. Each slot is as wide as its fan, so neighbouring groups don't
-  // land on top of each other. `entities` is keyed however the caller likes
-  // (names from the parser, ids from auto-layout); rels refer to those keys.
-  function layoutEntities(entities, rels) {
-    const GAP_X = 380;
-    const weakGroups = {};
-    const owned = new Set();
-    rels.forEach(r => {
-      if (r.relType !== 'IDENT') return;
-      const [strong, weak] = entities[r.e1].type === 'weak-entity' ? [r.e2, r.e1] : [r.e1, r.e2];
-      if (owned.has(weak) || entities[weak].type !== 'weak-entity' || entities[strong].type === 'weak-entity') return;
-      owned.add(weak);
-      (weakGroups[strong] = weakGroups[strong] || []).push(weak);
-    });
-
-    const names = Object.keys(entities);
-    const height = n => elemBox(entities[n]).h;
-    let cursor = 0, rowBottom = 0;
-    names.filter(n => entities[n].type === 'entity').forEach(n => {
-      const group = weakGroups[n] || [];
-      const above = group.filter((_, i) => i % 2 === 0);
-      const below = group.filter((_, i) => i % 2 === 1);
-      const slotW = Math.max(1, above.length, below.length) * GAP_X;
-      const se = entities[n];
-      se.x = Math.round((cursor + slotW / 2 - entityWidth(se) / 2) / 10) * 10;
-      se.y = 0;
-      const fan = (list, top) => list.forEach((wn, k) => {
-        const we = entities[wn];
-        we.x = Math.round((se.x + (k - (list.length - 1) / 2) * GAP_X) / 10) * 10;
-        we.y = Math.round((top ? -220 - height(wn) : height(n) + 220) / 10) * 10;
-        rowBottom = Math.max(rowBottom, we.y + height(wn));
-      });
-      fan(above, true);
-      fan(below, false);
-      rowBottom = Math.max(rowBottom, height(n));
-      cursor += slotW + 120;
-    });
-
-    // Weak entities with no identifying relationship: a row underneath
-    let x = 0;
-    names.filter(n => entities[n].type === 'weak-entity' && !owned.has(n)).forEach(n => {
-      entities[n].x = x;
-      entities[n].y = rowBottom + 200;
-      x += GAP_X;
+    const at = ERLayout.arrange(nodes, state.connections.map(c => [c.fromId, c.toId]));
+    state.elements.forEach((el, i) => {
+      const c = at.get(el.id);
+      el.x = Math.round(c.x) - nodes[i].dx;
+      el.y = Math.round(c.y) - nodes[i].dy;
     });
   }
 
-  // ==================== AUTO-LAYOUT ====================
-  // Entities a relationship is wired to, one entry per connection, so a
-  // recursive relationship lists its entity twice.
-  function connectedEntities(rel) {
-    const out = [];
-    state.connections.forEach(c => {
-      if (c.fromId !== rel.id && c.toId !== rel.id) return;
-      const other = getElement(c.fromId === rel.id ? c.toId : c.fromId);
-      if (other && isEntity(other)) out.push(other);
-    });
-    return out;
-  }
-
-  // Re-runs the parser's layout on whatever is on the canvas. Ids and
-  // everything else stay put, only positions change, so one undo reverts it.
   function autoLayout() {
     if (!state.elements.length) { setStatus('Nothing to arrange yet.', true); return; }
-    const entities = {};
-    state.elements.filter(isEntity).forEach(el => { entities[el.id] = el; });
-    const rels = [], loose = [];
-    state.elements.filter(el => !isEntity(el)).forEach(rel => {
-      const ends = connectedEntities(rel);
-      if (ends.length >= 2) {
-        rels.push({ relType: rel.type === 'identifying-rel' ? 'IDENT' : 'REL', e1: String(ends[0].id), e2: String(ends[1].id), el: rel });
-      } else {
-        loose.push(rel);
-      }
-    });
-    layoutEntities(entities, rels);
-    const placed = [];
-    rels.forEach(r => placeRelationship(r.el, entities[r.e1], entities[r.e2], placed));
-    // relationships not wired to two entities line up under everything else
-    if (loose.length) {
-      const b = boundsOf(state.elements.filter(el => !loose.includes(el)));
-      let x = isFinite(b.minX) ? b.minX : 0;
-      const y = isFinite(b.maxY) ? Math.round((b.maxY + 100) / 10) * 10 : 0;
-      loose.forEach(rel => { rel.x = x; rel.y = y; x += diamondWidth(rel) + 60; });
-    }
+    arrangeElements();
     render(); centerView(); saveState();
     setStatus('Arranged ' + state.elements.length + ' elements. Undo puts them back.');
   }
 
-  function parseAttrs(str) {
-    return str.split(',').map(a => a.trim()).filter(Boolean).map(a => {
-      const attr = newAttr(a);
-      if (a.startsWith('*')) { attr.pk = true; attr.name = a.slice(1); }
-      else if (a.startsWith('~')) { attr.discriminator = true; attr.name = a.slice(1); }
-      if (attr.name.startsWith('{') && attr.name.endsWith('}')) {
-        attr.multivalued = true; attr.name = attr.name.slice(1, -1);
-      }
-      if (attr.name.endsWith('()')) { attr.derived = true; attr.name = attr.name.slice(0, -2); }
-      const colonIdx = attr.name.indexOf(':');
-      if (colonIdx > 0) { attr.dataType = attr.name.slice(colonIdx + 1); attr.name = attr.name.slice(0, colonIdx); }
-      return attr;
-    });
+  const count = (n, one, many) => n + ' ' + (n === 1 ? one : many || one + 's');
+
+  function parseAndRender(title) {
+    const text = erInput.value;
+    if (!text.trim()) { setStatus('Type or paste some ER notation first.', true); return; }
+    if (/\bcreate\s+(\w+\s+)?table\b/i.test(text)) {
+      const problem = importSQL(text);
+      if (problem) setStatus(problem, true);
+      return;
+    }
+    const d = ERNotation.parse(text);
+    if (!d.entities.length) {
+      setStatus('No ENTITY or WEAK lines found. ' + (d.problems[0] || ''), true);
+      return;
+    }
+    report = d.problems.length ? { head: 'Lines that weren\'t used', lines: d.problems } : null;
+    // Lines that weren't used stay in the box to be fixed; otherwise what was typed is
+    // now what the diagram says, comments and all.
+    shownText = d.problems.length ? null : text;
+    drawDescription(d, title);
+    writtenText = ERNotation.write(describe());
+    saveState();
+    const summary = `Drew ${count(d.entities.length, 'entity', 'entities')} and ${count(d.rels.length, 'relationship')}.`;
+    if (d.problems.length) setStatus(`${summary} ${count(d.problems.length, 'line')} skipped, listed on the right.`, true);
+    else setStatus(summary + ' Undo brings back the old diagram.');
+  }
+
+  // Returns what went wrong, or nothing.
+  function importSQL(text) {
+    if (!text.trim()) return 'Paste a CREATE TABLE script first.';
+    const d = ERSql.read(text);
+    if (!d.entities.length) return 'No CREATE TABLE statements found in that.';
+    const lines = d.problems.concat(d.notes);
+    report = lines.length ? { head: 'From the import', lines } : null;
+    shownText = erInput.value;  // whatever was in the text box described the old diagram
+    drawDescription(d, '');
+    saveState();
+    setStatus(`Read ${count(d.tableCount, 'table')}: ${count(d.entities.length, 'entity', 'entities')} and ${count(d.rels.length, 'relationship')}. Undo brings back the old diagram.`);
+    return '';
   }
 
   // ==================== PROPERTIES ====================
@@ -1133,69 +1171,102 @@
   // relationships that don't join two entities, duplicate table names.
   function diagramProblems() {
     const out = [];
-    const touches = el => state.connections.some(c => c.fromId === el.id || c.toId === el.id);
+    const flag = (el, text) => out.push({ id: el.id, text });
+    const seen = new Map();
     state.elements.forEach(el => {
       const attrs = el.attributes || [];
-      if (el.type === 'entity' && !attrs.some(a => a.pk)) out.push(el.name + ' has no primary key');
+      const lines = linesOf(el);
+      if (el.type === 'entity' && !attrs.some(a => a.pk)) flag(el, el.name + ' has no primary key');
       if (el.type === 'weak-entity') {
-        if (!attrs.some(a => a.discriminator)) out.push(el.name + ' has no discriminator');
-        const owned = state.connections.some(c => {
-          if (c.fromId !== el.id && c.toId !== el.id) return false;
-          const other = getElement(c.fromId === el.id ? c.toId : c.fromId);
-          return other && other.type === 'identifying-rel';
-        });
-        if (!owned) out.push(el.name + ' has no identifying relationship');
+        if (!attrs.some(a => a.discriminator)) flag(el, el.name + ' has no discriminator');
+        if (!lines.some(c => otherEnd(c, el).type === 'identifying-rel')) flag(el, el.name + ' has no identifying relationship');
       }
       if (isEntity(el)) {
-        if (state.elements.length > 1 && !touches(el)) out.push(el.name + " isn't connected to anything");
+        if (state.elements.length > 1 && !lines.length) flag(el, el.name + " isn't connected to anything");
+        const key = ERSql.snake(el.name);
+        if (seen.has(key)) flag(el, seen.get(key) + ' and ' + el.name + ' would be the same table');
+        else seen.set(key, el.name);
       } else {
-        const ends = connectedEntities(el);
-        if (ends.length < 2) out.push(el.name + (ends.length ? ' joins only one entity' : ' joins nothing'));
-        else if (el.type === 'identifying-rel' && !ends.some(e => e.type === 'weak-entity')) out.push(el.name + ' is identifying but has no weak entity');
+        const ends = lines.map(c => otherEnd(c, el)).filter(isEntity);
+        if (ends.length < 2) flag(el, el.name + (ends.length ? ' joins only one entity' : ' joins nothing'));
+        else if (el.type === 'identifying-rel' && !ends.some(e => e.type === 'weak-entity')) flag(el, el.name + ' is identifying but has no weak entity');
       }
     });
-    const seen = {};
-    state.elements.filter(isEntity).forEach(el => {
-      const key = toSnakeCase(el.name);
-      if (seen[key]) out.push(seen[key] + ' and ' + el.name + ' would be the same table');
-      else seen[key] = el.name;
+    state.connections.forEach(c => {
+      const a = getElement(c.fromId), b = getElement(c.toId);
+      if (isEntity(a) && isEntity(b)) out.push({ conn: c.id, text: a.name + ' and ' + b.name + ' are joined with no relationship between them' });
+      else if (!isEntity(a) && !isEntity(b)) out.push({ conn: c.id, text: a.name + ' and ' + b.name + ' are both relationships' });
     });
     return out;
   }
 
-  function showDefaultProps() {
-    let checks = '';
-    if (state.elements.length) {
-      const problems = diagramProblems();
-      checks = '<p class="hint hint-head"><b>Checks:</b></p>';
-      if (!problems.length) checks += '<p class="hint">Nothing to flag.</p>';
-      else checks += `<ul class="check-list">${problems.slice(0, 8).map(p => `<li>${esc(p)}</li>`).join('')}</ul>` +
-        (problems.length > 8 ? `<p class="hint">and ${problems.length - 8} more</p>` : '');
+  // Selects whatever a check is about and brings it into view.
+  function goTo(p) {
+    if (p.conn !== undefined) selectConnection(p.conn); else selectElement(p.id);
+    const conn = p.conn !== undefined && getConnection(p.conn);
+    const els = conn ? [getElement(conn.fromId), getElement(conn.toId)] : [getElement(p.id)];
+    const b = boundsOf(els), v = state.viewBox;
+    if (b.minX < v.x || b.maxX > v.x + v.w || b.minY < v.y || b.maxY > v.y + v.h) {
+      v.x = (b.minX + b.maxX) / 2 - v.w / 2;
+      v.y = (b.minY + b.maxY) / 2 - v.h / 2;
+      updateViewBox();
     }
-    propsContent.innerHTML = `
-      <p class="hint">Click an element to edit it. Double-click to rename.</p>
-      ${checks}
-      <p class="hint hint-head"><b>Tips:</b></p>
-      <p class="hint"><kbd>V</kbd> <b>Select</b> &ndash; click to select, drag to move, drag empty space to pan. <kbd>Shift</kbd>+click or <kbd>Shift</kbd>+drag picks several</p>
-      <p class="hint"><kbd>C</kbd> <b>Connect</b> &ndash; click first element, then second to draw line</p>
-      <p class="hint"><kbd>E</kbd> <kbd>W</kbd> <kbd>R</kbd> <kbd>I</kbd> <b>Entity / Weak / Rel / Ident</b> &ndash; click canvas to place</p>
-      <p class="hint"><kbd>Space</kbd> fit view &nbsp; <kbd>+</kbd><kbd>&minus;</kbd> or scroll / pinch to zoom</p>
-      <p class="hint"><kbd>[</kbd><kbd>]</kbd> step through elements &nbsp; arrows move, <kbd>Shift</kbd> for bigger steps</p>
-      <p class="hint"><kbd>Ctrl/Cmd+Z</kbd> undo &nbsp; <kbd>Ctrl/Cmd+Shift+Z</kbd> redo</p>
-      <p class="hint">File &rsaquo; <b>Examples</b> loads a sample diagram and shows the text format in action. <kbd>?</kbd> lists every shortcut.</p>`;
   }
 
+  const KEY = [
+    ['<rect class="shape" x="2" y="3" width="40" height="22"/><rect class="hdr" x="2.7" y="3.7" width="38.6" height="7"/>', 'Entity'],
+    ['<rect class="shape" x="2" y="2" width="40" height="24"/><rect class="shape" x="5" y="5" width="34" height="18"/>', 'Weak entity, identified through another one'],
+    ['<path class="rel" d="M22 3l19 11-19 11L3 14z"/>', 'Relationship'],
+    ['<path class="rel" d="M22 1l22 13-22 13L0 14z"/><path class="rel" d="M22 5l15 9-15 9-15-9z"/>', 'Identifying relationship'],
+    ['<text class="lbl" x="5" y="17">name</text><path class="ink" d="M5 21h31"/>', 'Primary key'],
+    ['<text class="lbl" x="5" y="17">name</text><path class="ink" d="M5 21h31" stroke-dasharray="4 2"/>', 'Discriminator of a weak entity'],
+    ['<text class="lbl" x="1" y="18">{name}</text>', 'Can have several values'],
+    ['<text class="lbl" x="1" y="18">name()</text>', 'Worked out from other values'],
+    ['<path class="ink" d="M2 14h34"/><path class="ink-fill" d="M43 14l-10-5v10z"/>', 'At most one on this side'],
+    ['<path class="ink" d="M2 11.5h40M2 16.5h40"/>', 'Every one takes part']
+  ];
+
+  function showDefaultProps() {
+    propsTitle.textContent = state.elements.length ? 'Checks' : 'Start here';
+    let html = '';
+    if (report) {
+      html += `<h4>${esc(report.head)}</h4><ul class="notes">${report.lines.slice(0, 30).map(l => `<li>${esc(l)}</li>`).join('')}</ul>` +
+        (report.lines.length > 30 ? `<p>and ${report.lines.length - 30} more</p>` : '');
+    }
+    if (state.elements.length) {
+      const problems = diagramProblems();
+      const shown = problems.slice(0, 40);
+      html += report ? '<h4>Checks</h4>' : '';
+      html += problems.length ? `<ul class="checks">${shown.map((p, i) => `<li><button data-i="${i}">${esc(p.text)}</button></li>`).join('')}</ul>`
+        : '<p>Nothing to fix.</p>';
+      if (problems.length > shown.length) html += `<p>and ${problems.length - shown.length} more</p>`;
+      propsContent.innerHTML = html + keyHtml();
+      propsContent.querySelectorAll('.checks button').forEach(b => { b.onclick = () => goTo(shown[+b.dataset.i]); });
+      return;
+    }
+    propsContent.innerHTML = html + `<p>Pick a shape from the template and click the paper to place it, or
+      <button class="link" id="start-example">open an example</button> or
+      <button class="link" id="start-import">import CREATE TABLE statements</button>.</p>` + keyHtml();
+    document.getElementById('start-example').onclick = () => document.querySelector('.example-btn[data-sample="university"]').click();
+    document.getElementById('start-import').onclick = () => document.getElementById('import-btn').click();
+  }
+
+  function keyHtml() {
+    return '<h4>Key</h4><ul class="key">' + KEY.map(([art, text]) =>
+      `<li><svg class="er-svg" viewBox="0 0 44 28" width="44" height="28" aria-hidden="true">${art}</svg>${text}</li>`).join('') + '</ul>';
+  }
+
+  const TYPE_NAMES = { entity: 'Entity', 'weak-entity': 'Weak entity', relationship: 'Relationship', 'identifying-rel': 'Identifying relationship' };
+
   function showElementProps(el) {
+    propsTitle.textContent = TYPE_NAMES[el.type];
     const entity = isEntity(el);
     let html = `<div class="prop-group"><label for="prop-type">Type</label>
       <select id="prop-type">
-        <option value="entity" ${el.type === 'entity' ? 'selected' : ''}>Entity</option>
-        <option value="weak-entity" ${el.type === 'weak-entity' ? 'selected' : ''}>Weak Entity</option>
-        <option value="relationship" ${el.type === 'relationship' ? 'selected' : ''}>Relationship</option>
-        <option value="identifying-rel" ${el.type === 'identifying-rel' ? 'selected' : ''}>Ident. Rel.</option>
+        ${TYPES.map(t => `<option value="${t}" ${el.type === t ? 'selected' : ''}>${TYPE_NAMES[t]}</option>`).join('')}
       </select></div>`;
     html += `<div class="prop-group"><label for="prop-name">Name</label><input type="text" id="prop-name" value="${esc(el.name)}"></div>`;
-    html += `<div class="prop-group"><label>Attributes</label><ul class="attr-list" id="attr-list">`;
+    html += `<div class="prop-group"><h4>Attributes</h4><ul class="attr-list" id="attr-list">`;
     (el.attributes || []).forEach((attr, i) => {
       // a type typed in the text format (e.g. VARCHAR(40)) gets its own option
       // instead of the dropdown claiming it's "Auto"
@@ -1207,19 +1278,29 @@
         </select>
         <div class="attr-flags">`;
       if (entity) {
-        html += `<button class="attr-flag ${attr.pk ? 'active' : ''}" data-flag="pk" data-idx="${i}" aria-pressed="${!!attr.pk}" title="Primary key">PK</button>`;
-        if (el.type === 'weak-entity') html += `<button class="attr-flag ${attr.discriminator ? 'active' : ''}" data-flag="discriminator" data-idx="${i}" aria-pressed="${!!attr.discriminator}" title="Discriminator (partial key)">D</button>`;
-        html += `<button class="attr-flag ${attr.multivalued ? 'active' : ''}" data-flag="multivalued" data-idx="${i}" aria-pressed="${!!attr.multivalued}" title="Multivalued">{}</button>`;
-        html += `<button class="attr-flag ${attr.derived ? 'active' : ''}" data-flag="derived" data-idx="${i}" aria-pressed="${!!attr.derived}" title="Derived">()</button>`;
+        html += `<button class="attr-flag ${attr.pk ? 'active' : ''}" data-flag="pk" data-idx="${i}" aria-pressed="${!!attr.pk}" title="Primary key" aria-label="Primary key">key</button>`;
+        if (el.type === 'weak-entity') html += `<button class="attr-flag ${attr.discriminator ? 'active' : ''}" data-flag="discriminator" data-idx="${i}" aria-pressed="${!!attr.discriminator}" title="Discriminator (partial key)">part</button>`;
+        html += `<button class="attr-flag ${attr.multivalued ? 'active' : ''}" data-flag="multivalued" data-idx="${i}" aria-pressed="${!!attr.multivalued}" title="Can have several values" aria-label="Multivalued">{ }</button>`;
+        html += `<button class="attr-flag ${attr.derived ? 'active' : ''}" data-flag="derived" data-idx="${i}" aria-pressed="${!!attr.derived}" title="Worked out from other values" aria-label="Derived">( )</button>`;
       }
       html += `</div><button class="attr-remove" data-idx="${i}" aria-label="Remove attribute ${i + 1}" title="Remove">&times;</button></li>`;
     });
-    html += `</ul><button class="prop-btn" id="add-attr-btn">+ Add</button></div>`;
+    html += `</ul><button class="prop-btn" id="add-attr-btn">Add attribute</button></div>`;
+    const lines = linesOf(el);
+    if (lines.length) {
+      html += '<div class="prop-group"><h4>Lines</h4><ul class="line-list">' + lines.map(c => {
+        const other = otherEnd(c, el);
+        const one = entity ? (c.fromId === el.id ? c.arrowFrom : c.arrowTo) : (c.fromId === el.id ? c.arrowTo : c.arrowFrom);
+        return `<li><button class="link" data-conn="${c.id}">${esc(other.name || 'Unnamed')}</button> ${one ? 'at most one' : 'many'}${c.isDouble ? ', every one takes part' : ''}</li>`;
+      }).join('') + '</ul></div>';
+    }
     html += `<div class="prop-group"><button class="prop-btn" id="prop-dup-btn" title="Duplicate (Ctrl/Cmd+D)">Duplicate</button> <button class="prop-btn danger" id="prop-delete-btn">Delete</button></div>`;
     propsContent.innerHTML = html;
 
     document.getElementById('prop-type').onchange = e => { el.type = e.target.value; render(); showElementProps(el); saveState(); };
     document.getElementById('prop-name').oninput = e => { el.name = e.target.value; render(); saveState('name-' + el.id); };
+    document.getElementById('prop-name').onkeydown = e => { if (e.key === 'Enter') svg.focus(); };
+    propsContent.querySelectorAll('[data-conn]').forEach(b => { b.onclick = () => selectConnection(+b.dataset.conn); });
     document.querySelectorAll('.attr-name-input').forEach(inp => {
       inp.oninput = e => {
         const i = parseInt(e.target.dataset.idx);
@@ -1257,9 +1338,9 @@
   function showMultiProps() {
     const n = state.selectedIds.length;
     const few = n < 3 ? 'disabled' : '';
+    propsTitle.textContent = n + ' selected';
     propsContent.innerHTML = `
-      <p class="prop-pair"><b>${n} elements selected</b></p>
-      <div class="prop-group"><label>Align</label>
+      <div class="prop-group"><h4>Align</h4>
         <div class="btn-row">
           <button class="prop-btn" data-align="left">Left</button><button class="prop-btn" data-align="center">Center</button><button class="prop-btn" data-align="right">Right</button>
         </div>
@@ -1267,14 +1348,14 @@
           <button class="prop-btn" data-align="top">Top</button><button class="prop-btn" data-align="middle">Middle</button><button class="prop-btn" data-align="bottom">Bottom</button>
         </div>
       </div>
-      <div class="prop-group"><label>Distribute</label>
+      <div class="prop-group"><h4>Space out evenly</h4>
         <div class="btn-row">
           <button class="prop-btn" data-dist="x" ${few}>Horizontally</button><button class="prop-btn" data-dist="y" ${few}>Vertically</button>
         </div>
-        ${few ? '<p class="hint">Select three or more to distribute.</p>' : ''}
+        ${few ? '<p>Needs three or more.</p>' : ''}
       </div>
       <div class="prop-group"><button class="prop-btn" id="multi-dup" title="Duplicate (Ctrl/Cmd+D)">Duplicate</button> <button class="prop-btn danger" id="multi-del">Delete all</button></div>
-      <p class="hint"><kbd>Shift</kbd>+click adds or removes one. Drag, or use the arrow keys, to move them together.</p>`;
+      <p><kbd>Shift</kbd>+click adds or removes one.</p>`;
     propsContent.querySelectorAll('[data-align]').forEach(b => { b.onclick = () => alignSelected(b.dataset.align); });
     propsContent.querySelectorAll('[data-dist]').forEach(b => { b.onclick = () => distributeSelected(b.dataset.dist); });
     document.getElementById('multi-dup').onclick = duplicateSelected;
@@ -1283,14 +1364,16 @@
 
   function showConnectionProps(conn) {
     const fe = getElement(conn.fromId), te = getElement(conn.toId);
-    let html = `<div class="prop-group"><p class="prop-pair">${esc(fe ? fe.name : '?')} &harr; ${esc(te ? te.name : '?')}</p></div>`;
-    html += `<div class="conn-side"><h4>From: ${esc(fe ? fe.name : '?')}</h4>
-      <div class="conn-options"><label><input type="checkbox" id="ca-from" ${conn.arrowFrom ? 'checked' : ''}> Arrow (one)</label></div></div>`;
-    html += `<div class="conn-side"><h4>To: ${esc(te ? te.name : '?')}</h4>
-      <div class="conn-options"><label><input type="checkbox" id="ca-to" ${conn.arrowTo ? 'checked' : ''}> Arrow (one)</label></div></div>`;
-    html += `<div class="prop-group"><label><input type="checkbox" id="c-dbl" ${conn.isDouble ? 'checked' : ''}> Total Participation (double line)</label></div>`;
-    html += `<div class="prop-group"><label for="c-lbl">Label</label><input type="text" id="c-lbl" value="${esc(conn.label || '')}"></div>`;
-    html += `<div class="prop-group"><button class="prop-btn" id="c-swap">Swap</button> <button class="prop-btn danger" id="c-del">Delete</button></div>`;
+    propsTitle.textContent = 'Line';
+    const name = el => esc(el.name || 'Unnamed');
+    let html = '<div class="prop-group">';
+    html += `<label class="check"><input type="checkbox" id="ca-from" ${conn.arrowFrom ? 'checked' : ''}> At most one ${name(fe)} (arrow)</label>`;
+    html += `<label class="check"><input type="checkbox" id="ca-to" ${conn.arrowTo ? 'checked' : ''}> At most one ${name(te)} (arrow)</label>`;
+    html += `<label class="check"><input type="checkbox" id="c-dbl" ${conn.isDouble ? 'checked' : ''}> Total participation (double line)</label></div>`;
+    html += `<div class="prop-group"><label for="c-lbl">Label</label><input type="text" id="c-lbl" maxlength="60" value="${esc(conn.label || '')}"></div>`;
+    const direct = isEntity(fe) && isEntity(te);
+    if (direct) html += '<div class="prop-group"><p>Two entities need a relationship between them.</p><button class="prop-btn" id="c-rel">Put one on this line</button></div>';
+    html += `<div class="prop-group"><button class="prop-btn" id="c-swap">Swap ends</button> <button class="prop-btn danger" id="c-del">Delete</button></div>`;
     propsContent.innerHTML = html;
 
     document.getElementById('ca-from').onchange = e => { conn.arrowFrom = e.target.checked; render(); saveState(); };
@@ -1303,6 +1386,21 @@
       render(); showConnectionProps(conn); saveState();
     };
     document.getElementById('c-del').onclick = deleteSelected;
+    if (direct) document.getElementById('c-rel').onclick = () => putRelationshipOn(conn);
+  }
+
+  function putRelationshipOn(conn) {
+    const a = getElementCenter(getElement(conn.fromId)), b = getElementCenter(getElement(conn.toId));
+    const rel = { id: state.nextId++, type: 'relationship', x: 0, y: 0, name: freshName('relationship'), attributes: [] };
+    rel.x = Math.round(((a.x + b.x) / 2 - diamondWidth(rel) / 2) / 10) * 10;
+    rel.y = Math.round(((a.y + b.y) / 2 - DIAMOND_H / 2) / 10) * 10;
+    state.elements.push(rel);
+    state.connections = state.connections.filter(c => c !== conn).concat(
+      { ...conn, toId: rel.id, arrowTo: false },
+      { ...conn, id: state.nextId++, fromId: rel.id, arrowFrom: false, isDouble: false, label: '' });
+    selectElement(rel.id);
+    saveState();
+    focusNameField();
   }
 
   // ==================== TABS ====================
@@ -1316,7 +1414,7 @@
         btn.setAttribute('aria-selected', 'true');
         document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
         document.getElementById('pane-' + btn.dataset.tab).classList.add('active');
-        renderBtn.style.display = btn.dataset.tab === 'er' ? '' : 'none';
+        renderBtn.hidden = btn.dataset.tab !== 'er';
       });
     });
     document.querySelectorAll('.copy-btn').forEach(btn => {
@@ -1324,7 +1422,7 @@
         const target = document.getElementById(btn.dataset.target);
         if (!target || !target.value) return;
         const done = () => {
-          btn.textContent = 'Copied!';
+          btn.textContent = 'Copied';
           btn.classList.add('copied');
           setTimeout(() => { btn.textContent = 'Copy'; btn.classList.remove('copied'); }, 1500);
         };
@@ -1338,209 +1436,40 @@
     });
   }
 
-  // ==================== SYNC OUTPUTS ====================
+  // ==================== KEEPING THE TEXT IN STEP ====================
+  // writtenText is the notation for the diagram as it stands. shownText is what the box
+  // held when it last matched the diagram; anything else in there is somebody's typing,
+  // which is never overwritten.
+  let writtenText = '', shownText = '';
+
   function syncOutputs() {
-    if (state.elements.length === 0) { erInput.value = ''; schemaOutput.value = ''; return; }
-    erInput.value = generateERText();
-    schemaOutput.value = generateSchema();
-  }
-
-  function generateERText() {
-    if (state.elements.length === 0) return '';
-    const entityMap = {};
-    const relEls = [];
-    state.elements.forEach(el => {
-      if (isEntity(el)) entityMap[el.id] = el;
-      else relEls.push(el);
-    });
-    const lines = [];
-    Object.values(entityMap).forEach(el => {
-      const prefix = el.type === 'weak-entity' ? 'WEAK' : 'ENTITY';
-      const attrs = (el.attributes || []).map(a => {
-        let n = a.name;
-        if (a.dataType) n += ':' + a.dataType;
-        if (a.derived) n += '()';
-        if (a.multivalued) n = '{' + n + '}';
-        if (a.pk) n = '*' + n;
-        else if (a.discriminator) n = '~' + n;
-        return n;
-      });
-      lines.push(prefix + ' ' + el.name + ': ' + attrs.join(', '));
-    });
-    if (relEls.length > 0) lines.push('');
-    relEls.forEach(rel => {
-      const conns = state.connections.filter(c => c.fromId === rel.id || c.toId === rel.id);
-      const ents = [], cards = [], parts = [];
-      conns.forEach(c => {
-        const otherId = c.fromId === rel.id ? c.toId : c.fromId;
-        const otherEl = entityMap[otherId];
-        if (!otherEl) return;
-        ents.push(otherEl);
-        if (c.fromId === rel.id) cards.push(c.arrowTo ? '1' : 'N');
-        else cards.push(c.arrowFrom ? '1' : 'N');
-        parts.push(c.isDouble ? 'total' : 'partial');
-      });
-      if (ents.length < 2) return;
-      const prefix = rel.type === 'identifying-rel' ? 'IDENT' : 'REL';
-      const cardStr = (cards[0] === 'N' && cards[1] === 'N') ? 'M:N' : cards.slice(0, 2).join(':');
-      let line = prefix + ' ' + rel.name + ' (' + ents[0].name + ', ' + ents[1].name + ') ' + cardStr + ' ' + parts.slice(0, 2).join('/');
-      if (rel.attributes && rel.attributes.length > 0)
-        line += ' [' + rel.attributes.map(a => a.name).join(', ') + ']';
-      lines.push(line);
-    });
-    return lines.join('\n');
-  }
-
-  function generateSchema() {
-    if (state.elements.length === 0) return '';
-    const entityMap = {};
-    const relEls = [];
-    state.elements.forEach(el => {
-      if (isEntity(el)) entityMap[el.id] = el;
-      else relEls.push(el);
-    });
-    // Find weak entity owners via identifying relationships
-    const weakOwner = {};
-    relEls.forEach(rel => {
-      if (rel.type !== 'identifying-rel') return;
-      const conns = state.connections.filter(c => c.fromId === rel.id || c.toId === rel.id);
-      let strongEl = null, weakEl = null;
-      conns.forEach(c => {
-        const otherId = c.fromId === rel.id ? c.toId : c.fromId;
-        const el = entityMap[otherId];
-        if (!el) return;
-        if (el.type === 'weak-entity') weakEl = el;
-        else if (!strongEl) strongEl = el;
-      });
-      if (weakEl && strongEl) weakOwner[weakEl.id] = strongEl;
-    });
-    const out = ['-- Generated SQL Schema from ER Diagram', ''];
-    // Strong entities
-    Object.values(entityMap).filter(e => e.type === 'entity').forEach(el => {
-      const cols = [], pks = [], mv = [];
-      (el.attributes || []).forEach(a => {
-        if (a.derived) return;
-        if (a.multivalued) { mv.push(a); return; }
-        cols.push('  ' + toSnakeCase(a.name) + ' ' + sqlType(a) + (a.pk ? ' NOT NULL' : ''));
-        if (a.pk) pks.push(toSnakeCase(a.name));
-      });
-      if (pks.length) cols.push('  PRIMARY KEY (' + pks.join(', ') + ')');
-      out.push('CREATE TABLE ' + toSnakeCase(el.name) + ' (');
-      out.push(cols.join(',\n'));
-      out.push(');');
-      out.push('');
-      mv.forEach(a => {
-        const pk = pks[0] || toSnakeCase(el.name) + '_id';
-        out.push('CREATE TABLE ' + toSnakeCase(el.name) + '_' + toSnakeCase(a.name) + ' (');
-        out.push('  ' + pk + ' INT NOT NULL,');
-        out.push('  ' + toSnakeCase(a.name) + ' VARCHAR(255) NOT NULL,');
-        out.push('  PRIMARY KEY (' + pk + ', ' + toSnakeCase(a.name) + '),');
-        out.push('  FOREIGN KEY (' + pk + ') REFERENCES ' + toSnakeCase(el.name) + '(' + pk + ')');
-        out.push(');');
-        out.push('');
-      });
-    });
-    // Weak entities
-    Object.values(entityMap).filter(e => e.type === 'weak-entity').forEach(el => {
-      const cols = [], pks = [], fks = [];
-      const owner = weakOwner[el.id];
-      if (owner) {
-        const ownerPk = (owner.attributes || []).find(a => a.pk);
-        const fkName = toSnakeCase(owner.name) + '_' + (ownerPk ? toSnakeCase(ownerPk.name) : 'id');
-        cols.push('  ' + fkName + ' INT NOT NULL');
-        pks.push(fkName);
-        fks.push('  FOREIGN KEY (' + fkName + ') REFERENCES ' + toSnakeCase(owner.name) + '(' + (ownerPk ? toSnakeCase(ownerPk.name) : 'id') + ')');
-      }
-      (el.attributes || []).forEach(a => {
-        if (a.derived || a.multivalued) return;
-        cols.push('  ' + toSnakeCase(a.name) + ' ' + sqlType(a) + ((a.pk || a.discriminator) ? ' NOT NULL' : ''));
-        if (a.discriminator || a.pk) pks.push(toSnakeCase(a.name));
-      });
-      if (pks.length) cols.push('  PRIMARY KEY (' + pks.join(', ') + ')');
-      fks.forEach(fk => cols.push(fk));
-      out.push('CREATE TABLE ' + toSnakeCase(el.name) + ' (');
-      out.push(cols.join(',\n'));
-      out.push(');');
-      out.push('');
-    });
-    // Regular relationships
-    relEls.forEach(rel => {
-      if (rel.type === 'identifying-rel') return;
-      const conns = state.connections.filter(c => c.fromId === rel.id || c.toId === rel.id);
-      const ents = [], cards = [];
-      conns.forEach(c => {
-        const otherId = c.fromId === rel.id ? c.toId : c.fromId;
-        const el = entityMap[otherId];
-        if (!el) return;
-        ents.push(el);
-        if (c.fromId === rel.id) cards.push(c.arrowTo ? '1' : 'N');
-        else cards.push(c.arrowFrom ? '1' : 'N');
-      });
-      if (ents.length < 2) return;
-      if (cards[0] !== '1' && cards[1] !== '1') {
-        // M:N junction table
-        const cols = [], pkParts = [], fkParts = [];
-        ents.forEach(ent => {
-          const pk = (ent.attributes || []).find(a => a.pk || a.discriminator);
-          const fkName = toSnakeCase(ent.name) + '_' + (pk ? toSnakeCase(pk.name) : 'id');
-          cols.push('  ' + fkName + ' INT NOT NULL');
-          pkParts.push(fkName);
-          fkParts.push('  FOREIGN KEY (' + fkName + ') REFERENCES ' + toSnakeCase(ent.name) + '(' + (pk ? toSnakeCase(pk.name) : 'id') + ')');
-        });
-        (rel.attributes || []).forEach(a => {
-          cols.push('  ' + toSnakeCase(a.name) + ' ' + sqlType(a));
-        });
-        cols.push('  PRIMARY KEY (' + pkParts.join(', ') + ')');
-        fkParts.forEach(fk => cols.push(fk));
-        out.push('-- M:N relationship: ' + rel.name);
-        out.push('CREATE TABLE ' + toSnakeCase(rel.name) + ' (');
-        out.push(cols.join(',\n'));
-        out.push(');');
-        out.push('');
-      } else {
-        // 1:N or 1:1 — FK on the many side
-        let oneSide, manySide;
-        if (cards[0] === '1') { oneSide = ents[0]; manySide = ents[1]; }
-        else { oneSide = ents[1]; manySide = ents[0]; }
-        const pk = (oneSide.attributes || []).find(a => a.pk || a.discriminator);
-        const fkName = toSnakeCase(oneSide.name) + '_' + (pk ? toSnakeCase(pk.name) : 'id');
-        const refCol = pk ? toSnakeCase(pk.name) : 'id';
-        out.push('-- ' + cards.join(':') + ' relationship: ' + rel.name);
-        out.push('ALTER TABLE ' + toSnakeCase(manySide.name));
-        out.push('  ADD ' + fkName + ' INT REFERENCES ' + toSnakeCase(oneSide.name) + '(' + refCol + ');');
-        (rel.attributes || []).forEach(a => {
-          out.push('ALTER TABLE ' + toSnakeCase(manySide.name));
-          out.push('  ADD ' + toSnakeCase(a.name) + ' ' + sqlType(a) + ';');
-        });
-        out.push('');
-      }
-    });
-    return out.join('\n');
-  }
-
-  function sqlType(attr) {
-    if (attr.dataType) {
-      if (attr.dataType === 'VARCHAR') return 'VARCHAR(255)';
-      if (attr.dataType === 'DECIMAL') return 'DECIMAL(10,2)';
-      return attr.dataType;
+    const d = describe();
+    const text = state.elements.length ? ERNotation.write(d) : '';
+    schemaOutput.value = state.elements.length ? ERSql.write(d, state.title) : '';
+    if (text !== writtenText) {
+      const typing = erInput.value !== shownText;
+      writtenText = text;
+      if (!typing) shownText = erInput.value = text;
     }
-    return inferSqlType(attr.name);
+    showDraft();
   }
 
-  function inferSqlType(name) {
-    const n = name.toLowerCase();
-    if (n === 'id' || n.endsWith('_id')) return 'INT';
-    if (n.includes('date')) return 'DATE';
-    if (n === 'year' || n === 'age') return 'INT';
-    if (n.includes('price') || n.includes('salary') || n.includes('cost') || n.includes('amount')) return 'DECIMAL(10,2)';
-    return 'VARCHAR(255)';
+  function showDraft() {
+    const draft = erInput.value !== shownText && erInput.value !== writtenText;
+    document.getElementById('draft-note').hidden = !draft;
+    try {
+      if (draft) localStorage.setItem('erDraft', erInput.value);
+      else localStorage.removeItem('erDraft');
+    } catch (e) {}
   }
 
-  // Table and column names: snake_case with nothing SQL would choke on.
-  function toSnakeCase(str) {
-    const name = str.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase()
-      .replace(/[^a-z0-9_]+/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, '');
-    return name || 'unnamed';
+  function setupDraft(saved) {
+    erInput.addEventListener('input', showDraft);
+    document.getElementById('draft-drop').addEventListener('click', () => {
+      shownText = erInput.value = writtenText;
+      showDraft();
+    });
+    if (saved && saved !== writtenText) { erInput.value = saved; showDraft(); }
   }
 
   // ==================== HELPERS ====================
@@ -1565,7 +1494,13 @@
 
   // ==================== SAVE / LOAD / UNDO ====================
   function docSnapshot() {
-    return JSON.stringify({ elements: state.elements, connections: state.connections, nextId: state.nextId });
+    return JSON.stringify({ elements: state.elements, connections: state.connections, nextId: state.nextId, title: state.title });
+  }
+
+  function showTitle() {
+    if (titleInput.value !== state.title) titleInput.value = state.title;
+    const n = state.elements.filter(isEntity).length;
+    document.getElementById('doc-count').textContent = count(n, 'entity', 'entities') + ', ' + count(state.elements.length - n, 'relationship');
   }
 
   function saveState(key) {
@@ -1583,8 +1518,11 @@
       history.at = now;
     }
     try { localStorage.setItem('erDiagram', snap); } catch (e) {}
+    showTitle();
     syncOutputs();
     updateUndoButtons();
+    // nothing selected means the checks are on show, and they may have changed
+    if (!state.selectedIds.length && state.selectedConnId === null) showDefaultProps();
   }
 
   function undo() {
@@ -1611,6 +1549,7 @@
     else if (state.selectedConnId !== null && getConnection(state.selectedConnId)) selectConnection(state.selectedConnId);
     else { clearSelection(); showDefaultProps(); render(); }
     try { localStorage.setItem('erDiagram', snap); } catch (e) {}
+    showTitle();
     syncOutputs();
     updateUndoButtons();
   }
@@ -1624,6 +1563,7 @@
     state.elements = d.elements;
     state.connections = d.connections;
     state.nextId = d.nextId;
+    state.title = d.title || '';
   }
 
   // Anything loaded from storage or a file goes through here, so a hand-edited
@@ -1655,69 +1595,121 @@
     });
     const maxId = ids.size ? Math.max(...ids) : 0;
     const nextId = Number.isInteger(d.nextId) && d.nextId > maxId ? d.nextId : maxId + 1;
-    return { elements, connections, nextId };
+    return { elements, connections, nextId, title: str(d.title, 80) };
   }
 
   function loadState() {
     try {
       const d = cleanDoc(JSON.parse(localStorage.getItem('erDiagram')));
-      if (d) { applyDoc(d); render(); syncOutputs(); }
+      if (d) { applyDoc(d); showTitle(); render(); syncOutputs(); }
     } catch (e) {}
+  }
+
+  function fileName(ext) {
+    const slug = state.title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '');
+    return (slug || 'er-diagram') + '.' + ext;
   }
 
   function saveFile() {
     if (!state.elements.length) { setStatus('Nothing to save yet.', true); return; }
-    const doc = { format: 'er-diagram', version: 1, elements: state.elements, connections: state.connections, nextId: state.nextId };
-    download('er-diagram.json', new Blob([JSON.stringify(doc, null, 2)], { type: 'application/json' }));
-    setStatus('Saved er-diagram.json');
+    const doc = { format: 'er-diagram', version: 1, title: state.title, elements: state.elements, connections: state.connections, nextId: state.nextId };
+    download(fileName('json'), new Blob([JSON.stringify(doc, null, 2)], { type: 'application/json' }));
+    setStatus('Saved ' + fileName('json'));
+  }
+
+  function readText(file, ok, fail) {
+    if (file.size > 5 * 1024 * 1024) { fail('That file is too big (5 MB is the most).'); return; }
+    const reader = new FileReader();
+    reader.onload = () => ok(reader.result);
+    reader.onerror = () => fail("Couldn't read " + file.name);
+    reader.readAsText(file);
   }
 
   function openFile(e) {
     const file = e.target.files[0];
     e.target.value = '';
-    if (!file) return;
-    if (file.size > 5 * 1024 * 1024) { setStatus('That file is too big to be a diagram.', true); return; }
-    const reader = new FileReader();
-    reader.onload = () => {
+    if (file) openAny(file);
+  }
+
+  // A saved diagram, a SQL script or a file of ER notation, told apart by what's in it.
+  function openAny(file) {
+    readText(file, text => {
       let d = null;
-      try { d = cleanDoc(JSON.parse(reader.result)); } catch (err) {}
-      if (!d || !d.elements.length) { setStatus(file.name + " isn't a diagram saved from this app.", true); return; }
-      applyDoc(d);
-      clearSelection();
-      render(); showDefaultProps(); centerView(); saveState();
-      setStatus('Opened ' + file.name);
-    };
-    reader.onerror = () => setStatus("Couldn't read " + file.name, true);
-    reader.readAsText(file);
+      try { d = cleanDoc(JSON.parse(text)); } catch (err) {}
+      if (d && d.elements.length) {
+        report = null;
+        applyDoc(d);
+        clearSelection();
+        showTitle(); render(); showDefaultProps(); centerView(); saveState();
+        setStatus('Opened ' + file.name);
+      } else if (/\bcreate\s+(\w+\s+)?table\b/i.test(text)) {
+        const problem = importSQL(text);
+        if (problem) setStatus(problem, true);
+      } else if (/^\s*(ENTITY|WEAK)\s/im.test(text)) {
+        erInput.value = text;
+        parseAndRender('');
+      } else {
+        setStatus(file.name + " isn't a saved diagram, a SQL script or ER notation.", true);
+      }
+    }, msg => setStatus(msg, true));
   }
 
   // ==================== EXPORT ====================
-  // Dark palette for exports that should match the screen. Mirrors the
-  // :root:not([data-theme="light"]) #canvas rules in style.css.
+  // The dark theme is a blueprint. Mirrors the :root:not([data-theme="light"]) .er-svg
+  // rules in style.css.
   const DARK_INK = {
-    shape: { fill: '#202327', stroke: '#b9c0c8' },
-    hdr: { fill: '#2a4a66' },
-    rel: { fill: '#2c4a35', stroke: '#b9c0c8' },
-    ink: { stroke: '#b9c0c8' },
-    'ink-fill': { fill: '#b9c0c8' },
-    lbl: { fill: '#e4e6e9' },
-    soft: { fill: '#9aa1a9' },
-    'attr-box': { fill: '#202327', stroke: '#7d848c' }
+    shape: { fill: '#1d4068', stroke: '#e6eff8' },
+    hdr: { fill: '#2f5d8e' },
+    rel: { fill: '#275482', stroke: '#e6eff8' },
+    ink: { stroke: '#e6eff8' },
+    'ink-fill': { fill: '#e6eff8' },
+    lbl: { fill: '#f4f8fc' },
+    soft: { fill: '#c3d6e9' },
+    'attr-box': { fill: '#1d4068', stroke: '#9fbbd7' }
   };
-  const DARK_CANVAS = '#16181b';
+  const DARK_CANVAS = '#1d4068';
 
   // Images come out light unless the Export menu box is ticked and dark is showing.
   function exportInDark() {
     return document.getElementById('export-dark').checked && !isLightTheme();
   }
 
+  // Images carry their lettering with them, so they look the same where it isn't installed.
+  let fontFace = null;
+  function loadFontFace() {
+    if (!fontFace) {
+      fontFace = fetch('fonts/national-park.woff2').then(res => (res.ok ? res.arrayBuffer() : Promise.reject(new Error('font')))).then(buf => {
+        let bin = '';
+        new Uint8Array(buf).forEach(b => { bin += String.fromCharCode(b); });
+        return `@font-face{font-family:"National Park";font-weight:400 700;src:url(data:font/woff2;base64,${btoa(bin)}) format("woff2")}`;
+      }).catch(() => { fontFace = null; return ''; });
+    }
+    return fontFace;
+  }
+
+  function drawTitleBlock(parent, right, top, dark) {
+    const ink = dark ? DARK_INK.ink.stroke : INK, soft = dark ? DARK_INK.soft.fill : PAPER.soft.fill;
+    const title = state.title || 'Untitled';
+    const date = new Date().toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+    const w1 = Math.max(150, textWidth(title, 16, 600) + 24), w2 = 110, h = 44, x = right - w1 - w2;
+    const g = createSVG('g', {}, parent);
+    createSVG('rect', { x, y: top, width: w1 + w2, height: h, fill: 'none', stroke: ink, 'stroke-width': 1.4 }, g);
+    createSVG('line', { x1: x + w1, y1: top, x2: x + w1, y2: top + h, stroke: ink, 'stroke-width': 1 }, g);
+    [[x, 'Title', title, 16, 600], [x + w1, 'Date', date, 13, 400]].forEach(([cx, small, big, size, weight]) => {
+      createSVG('text', { x: cx + 8, y: top + 13, 'font-size': '10px', fill: soft }, g).textContent = small;
+      createSVG('text', { x: cx + 8, y: top + 33, 'font-size': size + 'px', 'font-weight': weight, fill: ink }, g).textContent = big;
+    });
+    return w1 + w2;
+  }
+
   // A trimmed copy of the canvas: no grid, no selection, fitted to the diagram.
-  function buildExportSVG(scale) {
+  function buildExportSVG(scale, face) {
     let b = { minX: 0, minY: 0, maxX: 800, maxY: 600 };
     if (state.elements.length) b = diagramBounds();
-    const pad = 40, ew = b.maxX - b.minX + pad * 2, eh = b.maxY - b.minY + pad * 2;
+    const pad = 40;
+    let ew = b.maxX - b.minX + pad * 2, eh = b.maxY - b.minY + pad * 2;
     const c = svg.cloneNode(true);
-    c.removeAttribute('class'); c.removeAttribute('tabindex'); c.removeAttribute('role'); c.removeAttribute('aria-label');
+    c.removeAttribute('class'); c.removeAttribute('id'); c.removeAttribute('tabindex'); c.removeAttribute('role'); c.removeAttribute('aria-label');
     ['#grid-bg', 'defs', '#overlay-layer'].forEach(sel => { const n = c.querySelector(sel); if (n) n.remove(); });
     c.querySelectorAll('.selected,.connect-highlight').forEach(e => { e.classList.remove('selected'); e.classList.remove('connect-highlight'); });
     const dark = exportInDark();
@@ -1728,52 +1720,75 @@
         });
       });
     }
-    c.setAttribute('viewBox', `${b.minX - pad} ${b.minY - pad} ${ew} ${eh}`);
+    if (document.getElementById('export-title').checked) {
+      ew = Math.max(ew, drawTitleBlock(c, b.minX - pad + ew - 14, b.maxY + pad, dark) + 28);
+      eh += 58;
+    }
+    // browsers give up on canvases much past 16,000 pixels a side
+    scale = Math.min(scale, 16000 / Math.max(ew, eh), Math.sqrt(1.5e8 / (ew * eh)));
+    c.setAttribute('viewBox', `${b.maxX + pad - ew} ${b.minY - pad} ${ew} ${eh}`);
     c.setAttribute('width', ew * scale); c.setAttribute('height', eh * scale);
-    c.setAttribute('font-family', measureFont || 'sans-serif');
+    c.setAttribute('font-family', LETTERING);
+    if (face) c.insertBefore(createSVG('style', {}), c.firstChild).textContent = face;
     const bgColor = dark ? DARK_CANVAS : 'white';
-    const bg = createSVG('rect', { x: b.minX - pad, y: b.minY - pad, width: ew, height: eh, fill: bgColor });
+    const vb = c.getAttribute('viewBox').split(' ');
+    const bg = createSVG('rect', { x: vb[0], y: vb[1], width: ew, height: eh, fill: bgColor });
     c.insertBefore(bg, c.firstChild);
     return { node: c, w: ew * scale, h: eh * scale, bg: bgColor };
   }
 
-  function exportSVG() {
+  async function exportSVG() {
     if (!state.elements.length) { setStatus('Nothing to export yet.', true); return; }
-    const out = buildExportSVG(1);
+    const out = buildExportSVG(1, await loadFontFace());
     const xml = '<?xml version="1.0" encoding="UTF-8"?>\n' + new XMLSerializer().serializeToString(out.node);
-    download('er-diagram.svg', new Blob([xml], { type: 'image/svg+xml;charset=utf-8' }));
-    setStatus('Exported er-diagram.svg');
+    download(fileName('svg'), new Blob([xml], { type: 'image/svg+xml;charset=utf-8' }));
+    setStatus('Exported ' + fileName('svg'));
   }
 
-  function exportPNG() {
+  async function makePNG() {
+    const out = buildExportSVG(2, await loadFontFace());
+    const url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(out.node)], { type: 'image/svg+xml;charset=utf-8' }));
+    try {
+      const img = new Image();
+      await new Promise((ok, no) => { img.onload = ok; img.onerror = () => no(new Error('That didn\'t work. Try SVG.')); img.src = url; });
+      if (img.decode) await img.decode().catch(() => {});
+      const cvs = document.createElement('canvas');
+      cvs.width = Math.round(out.w); cvs.height = Math.round(out.h);
+      const ctx = cvs.getContext('2d');
+      ctx.fillStyle = out.bg; ctx.fillRect(0, 0, cvs.width, cvs.height);
+      ctx.drawImage(img, 0, 0, cvs.width, cvs.height);
+      const png = await new Promise(ok => cvs.toBlob(ok, 'image/png'));
+      if (!png) throw new Error('This diagram is too large for a PNG. Try SVG.');
+      return png;
+    } finally { URL.revokeObjectURL(url); }
+  }
+
+  async function exportPNG() {
     if (!state.elements.length) { setStatus('Nothing to export yet.', true); return; }
-    const out = buildExportSVG(2);
-    const blob = new Blob([new XMLSerializer().serializeToString(out.node)], { type: 'image/svg+xml;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const img = new Image();
-    img.onload = () => {
-      const cvs = document.createElement('canvas'); cvs.width = out.w; cvs.height = out.h;
-      const ctx = cvs.getContext('2d'); ctx.fillStyle = out.bg; ctx.fillRect(0, 0, cvs.width, cvs.height);
-      ctx.drawImage(img, 0, 0);
-      URL.revokeObjectURL(url);
-      cvs.toBlob(png => {
-        if (!png) { setStatus('This diagram is too large for a PNG. Try SVG.', true); return; }
-        download('er-diagram.png', png);
-        setStatus('Exported er-diagram.png');
-      }, 'image/png');
-    };
-    img.onerror = () => { URL.revokeObjectURL(url); setStatus('PNG export failed. Try SVG.', true); };
-    img.src = url;
+    try {
+      download(fileName('png'), await makePNG());
+      setStatus('Exported ' + fileName('png'));
+    } catch (e) { setStatus(e.message, true); }
+  }
+
+  async function copyPNG() {
+    if (!state.elements.length) { setStatus('Nothing to copy yet.', true); return; }
+    try {
+      // the promise goes in whole: Safari only allows it inside the click
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': makePNG() })]);
+      setStatus('Copied the picture');
+    } catch (e) { setStatus('The browser blocked copying. Export a PNG instead.', true); }
   }
 
   function exportSQL() {
-    const sql = generateSchema();
+    const sql = schemaOutput.value;
     if (!sql) { setStatus('Nothing to export yet.', true); return; }
-    download('schema.sql', new Blob([sql + '\n'], { type: 'text/plain;charset=utf-8' }));
-    setStatus('Exported schema.sql');
+    const name = state.title ? fileName('sql') : 'schema.sql';
+    download(name, new Blob([sql + '\n'], { type: 'text/plain;charset=utf-8' }));
+    setStatus('Exported ' + name);
   }
 
   window.ERApp = { state, render, saveState, setTool, deselectAll, setSelection, showDefaultProps, updateViewBox, getElementCenter,
-    elemBox, undo, redo, parseERText, cleanDoc, duplicateSelected, alignSelected, distributeSelected, autoLayout, diagramProblems };
+    elemBox, undo, redo, describe, importSQL, cleanDoc, duplicateSelected, alignSelected, distributeSelected, autoLayout, diagramProblems };
   document.addEventListener('DOMContentLoaded', init);
 })();
