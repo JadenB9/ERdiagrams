@@ -11,14 +11,14 @@
   const MIN_VIEW_W = 200;
   const MAX_VIEW_W = 40000;
   const TYPES = ['entity', 'weak-entity', 'relationship', 'identifying-rel'];
-  const LETTERING = '"National Park", "Segoe UI", system-ui, sans-serif';
+  const LETTERING = '"JetBrains Mono", ui-monospace, Consolas, monospace';
   const SQL_TYPES = ['INT', 'SERIAL', 'VARCHAR', 'TEXT', 'DATE', 'TIMESTAMP', 'DECIMAL', 'BOOLEAN', 'FLOAT'];
 
-  // Ink and pencil shading as presentation attributes, so exported files come out on white.
-  const INK = '#22313f';
+  // Colors as presentation attributes, so exported files come out on white.
+  const INK = '#1a1a1a';
   const PAPER = {
-    shape: { fill: '#fffffc' }, hdr: { fill: '#d3e2ee' }, rel: { fill: '#f7e6b5' },
-    soft: { fill: '#46535f' }, 'attr-box': { stroke: '#7a8791' }
+    shape: { fill: '#ffffff' }, hdr: { fill: '#ececec' }, rel: { fill: '#ffffff' },
+    soft: { fill: '#4a4a4a' }, 'attr-box': { stroke: '#8a8a8a' }
   };
 
   const state = {
@@ -84,7 +84,7 @@
     centerView();
     // boxes are sized to their lettering, so measure again once the font is in
     if (document.fonts && document.fonts.load) {
-      Promise.all([document.fonts.load('13px "National Park"'), document.fonts.load('600 13px "National Park"')])
+      Promise.all([document.fonts.load('12px "JetBrains Mono"'), document.fonts.load('700 13px "JetBrains Mono"')])
         .then(() => { measured.clear(); render(); }, () => {});
     }
     window.addEventListener('beforeprint', () => { if (state.elements.length) centerView(); });
@@ -288,7 +288,7 @@
   function updateThemeButton() {
     const btn = document.getElementById('theme-btn');
     const light = isLightTheme();
-    btn.textContent = light ? 'Blueprint' : 'Paper';
+    btn.textContent = light ? 'Dark' : 'Light';
     btn.title = light ? 'Switch to the dark theme' : 'Switch to the light theme';
   }
 
@@ -527,7 +527,7 @@
     const r = svg.getBoundingClientRect();
     if (r.width > 0 && r.height > 0) v.h = v.w * r.height / r.width;
     svg.setAttribute('viewBox', `${v.x} ${v.y} ${v.w} ${v.h}`);
-    // the paper goes on forever: the grid rectangle just follows the view
+    // the canvas goes on forever: the grid rectangle just follows the view
     const grid = document.getElementById('grid-bg');
     grid.setAttribute('x', v.x - 1); grid.setAttribute('y', v.y - 1);
     grid.setAttribute('width', v.w + 2); grid.setAttribute('height', v.h + 2);
@@ -620,19 +620,19 @@
 
   // Entities grow to fit long names instead of letting text spill out the side.
   function entityWidth(el) {
-    let w = Math.max(ENTITY_WIDTH, textWidth(el.name, 14, 600) + 24);
-    (el.attributes || []).forEach(a => { w = Math.max(w, textWidth(attrLabel(a), 13) + 22); });
+    let w = Math.max(ENTITY_WIDTH, textWidth(el.name, 13, 700) + 24);
+    (el.attributes || []).forEach(a => { w = Math.max(w, textWidth(attrLabel(a), 12) + 22); });
     return Math.ceil(w / 10) * 10;
   }
 
   function relAttrWidth(attr) {
-    return Math.max(textWidth(attrLabel(attr), 12) + 16, 70);
+    return Math.max(textWidth(attrLabel(attr), 11) + 16, 70);
   }
 
   // A diamond narrows above and below its centre line, so a long name needs
   // more than its own width of room.
   function diamondWidth(el) {
-    return Math.max(DIAMOND_W, Math.ceil((textWidth(el.name, 13) * 1.35 + 30) / 10) * 10);
+    return Math.max(DIAMOND_W, Math.ceil((textWidth(el.name, 12) * 1.35 + 30) / 10) * 10);
   }
 
   // ==================== KEYBOARD ====================
@@ -926,14 +926,14 @@
     createSVG('rect', { class: 'hdr', x: 0.7, y: 0.7, width: w - 1.4, height: HEADER_HEIGHT - 0.7, fill: PAPER.hdr.fill, stroke: 'none' }, g);
     createSVG('line', { class: 'ink', x1: 0, y1: HEADER_HEIGHT, x2: w, y2: HEADER_HEIGHT, stroke: INK, 'stroke-width': 1 }, g);
     createSVG('text', { class: 'lbl', x: w / 2, y: HEADER_HEIGHT / 2 + 1, 'text-anchor': 'middle', 'dominant-baseline': 'middle',
-      'font-size': '14px', 'font-weight': '600', fill: INK }, g).textContent = el.name;
+      'font-size': '13px', 'font-weight': '700', fill: INK }, g).textContent = el.name;
     attrs.forEach((attr, i) => {
       const y = HEADER_HEIGHT + 15 + i * ATTR_HEIGHT;
       const dn = attrLabel(attr);
-      createSVG('text', { class: 'lbl', x: 10, y, 'font-size': '13px', fill: INK }, g).textContent = dn;
+      createSVG('text', { class: 'lbl', x: 10, y, 'font-size': '12px', fill: INK }, g).textContent = dn;
       if (attr.pk || attr.discriminator) {
         // measured, so the underline matches the word instead of guessing 7px a letter
-        const line = { class: 'ink', x1: 10, y1: y + 3, x2: 10 + textWidth(dn, 13), y2: y + 3, stroke: INK, 'stroke-width': 1 };
+        const line = { class: 'ink', x1: 10, y1: y + 3, x2: 10 + textWidth(dn, 12), y2: y + 3, stroke: INK, 'stroke-width': 1 };
         if (attr.discriminator && !attr.pk) line['stroke-dasharray'] = '4,2';
         createSVG('line', line, g);
       }
@@ -950,7 +950,7 @@
     }
     createSVG('polygon', { class: 'rel', points: pts, fill: PAPER.rel.fill, stroke: INK, 'stroke-width': 1.4 }, g);
     createSVG('text', { class: 'lbl', x: hw, y: hh + 1, 'text-anchor': 'middle', 'dominant-baseline': 'middle',
-      'font-size': '13px', fill: INK }, g).textContent = el.name;
+      'font-size': '12px', fill: INK }, g).textContent = el.name;
     (el.attributes || []).forEach((attr, i) => {
       const ay = DIAMOND_H + 15 + i * 20;
       // the boxes stack edge to edge, so only the first needs a tether
@@ -958,7 +958,7 @@
       const aw = relAttrWidth(attr);
       createSVG('rect', { class: 'attr-box', x: hw - aw / 2, y: ay - 12, width: aw, height: 20, fill: PAPER.shape.fill, stroke: PAPER['attr-box'].stroke, 'stroke-width': 1 }, g);
       createSVG('text', { class: 'soft', x: hw, y: ay + 1, 'text-anchor': 'middle', 'dominant-baseline': 'middle',
-        'font-size': '12px', fill: PAPER.soft.fill }, g).textContent = attrLabel(attr);
+        'font-size': '11px', fill: PAPER.soft.fill }, g).textContent = attrLabel(attr);
     });
   }
 
@@ -1036,7 +1036,7 @@
       const mx = (fp.x + tp.x) / 2, my = (fp.y + tp.y) / 2;
       const dx = tp.x - fp.x, dy = tp.y - fp.y, len = Math.sqrt(dx * dx + dy * dy) || 1;
       createSVG('text', { class: 'soft', x: mx + (-dy / len * 14), y: my + (dx / len * 14),
-        'text-anchor': 'middle', 'dominant-baseline': 'middle', 'font-size': '13px', fill: PAPER.soft.fill, 'font-weight': '600' }, g).textContent = conn.label;
+        'text-anchor': 'middle', 'dominant-baseline': 'middle', 'font-size': '12px', fill: PAPER.soft.fill, 'font-weight': '700' }, g).textContent = conn.label;
     }
     return g;
   }
@@ -1244,7 +1244,7 @@
       propsContent.querySelectorAll('.checks button').forEach(b => { b.onclick = () => goTo(shown[+b.dataset.i]); });
       return;
     }
-    propsContent.innerHTML = html + `<p>Pick a shape from the template and click the paper to place it, or
+    propsContent.innerHTML = html + `<p>Pick a shape from the toolbar and click the canvas to place it, or
       <button class="link" id="start-example">open an example</button> or
       <button class="link" id="start-import">import CREATE TABLE statements</button>.</p>` + keyHtml();
     document.getElementById('start-example').onclick = () => document.querySelector('.example-btn[data-sample="university"]').click();
@@ -1655,19 +1655,18 @@
   }
 
   // ==================== EXPORT ====================
-  // The dark theme is a blueprint. Mirrors the :root:not([data-theme="light"]) .er-svg
-  // rules in style.css.
+  // Mirrors the :root:not([data-theme="light"]) .er-svg rules in style.css.
   const DARK_INK = {
-    shape: { fill: '#1d4068', stroke: '#e6eff8' },
-    hdr: { fill: '#2f5d8e' },
-    rel: { fill: '#275482', stroke: '#e6eff8' },
-    ink: { stroke: '#e6eff8' },
-    'ink-fill': { fill: '#e6eff8' },
-    lbl: { fill: '#f4f8fc' },
-    soft: { fill: '#c3d6e9' },
-    'attr-box': { fill: '#1d4068', stroke: '#9fbbd7' }
+    shape: { fill: '#0a0a0a', stroke: '#b0b0b0' },
+    hdr: { fill: '#1f1f1f' },
+    rel: { fill: '#0a0a0a', stroke: '#b0b0b0' },
+    ink: { stroke: '#b0b0b0' },
+    'ink-fill': { fill: '#b0b0b0' },
+    lbl: { fill: '#fafafa' },
+    soft: { fill: '#b0b0b0' },
+    'attr-box': { fill: '#0a0a0a', stroke: '#6a6a6a' }
   };
-  const DARK_CANVAS = '#1d4068';
+  const DARK_CANVAS = '#0a0a0a';
 
   // Images come out light unless the Export menu box is ticked and dark is showing.
   function exportInDark() {
@@ -1678,10 +1677,10 @@
   let fontFace = null;
   function loadFontFace() {
     if (!fontFace) {
-      fontFace = fetch('fonts/national-park.woff2').then(res => (res.ok ? res.arrayBuffer() : Promise.reject(new Error('font')))).then(buf => {
+      fontFace = fetch('fonts/jetbrains-mono.woff2').then(res => (res.ok ? res.arrayBuffer() : Promise.reject(new Error('font')))).then(buf => {
         let bin = '';
         new Uint8Array(buf).forEach(b => { bin += String.fromCharCode(b); });
-        return `@font-face{font-family:"National Park";font-weight:400 700;src:url(data:font/woff2;base64,${btoa(bin)}) format("woff2")}`;
+        return `@font-face{font-family:"JetBrains Mono";font-weight:100 800;src:url(data:font/woff2;base64,${btoa(bin)}) format("woff2")}`;
       }).catch(() => { fontFace = null; return ''; });
     }
     return fontFace;
@@ -1690,12 +1689,12 @@
   function drawTitleBlock(parent, right, top, dark) {
     const ink = dark ? DARK_INK.ink.stroke : INK, soft = dark ? DARK_INK.soft.fill : PAPER.soft.fill;
     const title = state.title || 'Untitled';
-    const date = new Date().toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
-    const w1 = Math.max(150, textWidth(title, 16, 600) + 24), w2 = 110, h = 44, x = right - w1 - w2;
+    const date = new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
+    const w1 = Math.max(150, textWidth(title, 14, 700) + 24), w2 = 110, h = 44, x = right - w1 - w2;
     const g = createSVG('g', {}, parent);
     createSVG('rect', { x, y: top, width: w1 + w2, height: h, fill: 'none', stroke: ink, 'stroke-width': 1.4 }, g);
     createSVG('line', { x1: x + w1, y1: top, x2: x + w1, y2: top + h, stroke: ink, 'stroke-width': 1 }, g);
-    [[x, 'Title', title, 16, 600], [x + w1, 'Date', date, 13, 400]].forEach(([cx, small, big, size, weight]) => {
+    [[x, 'Title', title, 14, 700], [x + w1, 'Date', date, 12, 400]].forEach(([cx, small, big, size, weight]) => {
       createSVG('text', { x: cx + 8, y: top + 13, 'font-size': '10px', fill: soft }, g).textContent = small;
       createSVG('text', { x: cx + 8, y: top + 33, 'font-size': size + 'px', 'font-weight': weight, fill: ink }, g).textContent = big;
     });
