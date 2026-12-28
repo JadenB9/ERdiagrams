@@ -10,6 +10,7 @@
   <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff">
   <title>ER Diagram Builder</title>
   <script src="theme.js?v=2"></script>
+  <link rel="stylesheet" href="icons.css?v=1">
   <link rel="stylesheet" href="style.css?v=6">
 </head>
 <body>
@@ -38,39 +39,39 @@
         </button>
       </div>
       <div class="cmds">
-        <button class="cmd" id="undo-btn" title="Ctrl/Cmd+Z" disabled>Undo</button>
-        <button class="cmd" id="redo-btn" title="Ctrl/Cmd+Shift+Z" disabled>Redo</button>
-        <button class="cmd" id="delete-btn" title="Delete the selection (Del)">Delete</button>
-        <button class="cmd" id="layout-btn" title="Arrange the whole diagram (L)">Arrange</button>
+        <button data-icon="undo" class="cmd" id="undo-btn" title="Ctrl/Cmd+Z" disabled>Undo</button>
+        <button data-icon="redo" class="cmd" id="redo-btn" title="Ctrl/Cmd+Shift+Z" disabled>Redo</button>
+        <button data-icon="remove" class="cmd" id="delete-btn" title="Delete the selection (Del)">Delete</button>
+        <button data-icon="graph" class="cmd" id="layout-btn" title="Arrange the whole diagram (L)">Arrange</button>
         <span class="gap"></span>
         <details class="tmenu">
           <summary class="cmd">File</summary>
           <div class="tmenu-list">
-            <button id="open-btn">Open a file&hellip;</button>
-            <button id="save-btn">Save as .json</button>
-            <button id="import-btn">Import CREATE TABLE&hellip;</button>
+            <button data-icon="folder" id="open-btn">Open a file&hellip;</button>
+            <button data-icon="save" id="save-btn">Save as .json</button>
+            <button data-icon="table" id="import-btn">Import CREATE TABLE&hellip;</button>
             <span class="tmenu-head">Examples</span>
             <button class="example-btn" data-sample="university">University</button>
             <button class="example-btn" data-sample="store">Online store</button>
             <button class="example-btn" id="example-btn" data-sample="ballclub">Ball club schedule</button>
             <span class="tmenu-sep"></span>
-            <button id="clear-btn">Clear the canvas</button>
+            <button data-icon="eraser" id="clear-btn">Clear the canvas</button>
           </div>
         </details>
         <details class="tmenu">
           <summary class="cmd">Export</summary>
           <div class="tmenu-list">
-            <button id="export-png-btn">PNG image</button>
-            <button id="copy-png-btn">Copy as image</button>
-            <button id="export-svg-btn">SVG image</button>
-            <button id="export-sql-btn">SQL tables</button>
-            <button id="print-btn">Print&hellip;</button>
+            <button data-icon="picture" id="export-png-btn">PNG image</button>
+            <button data-icon="copy" id="copy-png-btn">Copy as image</button>
+            <button data-icon="shapes" id="export-svg-btn">SVG image</button>
+            <button data-icon="table" id="export-sql-btn">SQL tables</button>
+            <button data-icon="paper" id="print-btn">Print&hellip;</button>
             <span class="tmenu-sep"></span>
             <label class="tmenu-check"><input type="checkbox" id="export-title"> Add title and date</label>
             <label class="tmenu-check" title="Images come out on white unless this is on and the dark theme is showing"><input type="checkbox" id="export-dark"> Use on-screen colors</label>
           </div>
         </details>
-        <button class="cmd" id="help-btn" title="Keyboard shortcuts (?)">Keys</button>
+        <button data-icon="keyboard" class="cmd" id="help-btn" title="Keyboard shortcuts (?)">Keys</button>
         <button class="cmd" id="theme-btn">Theme</button>
       </div>
       <input type="file" id="open-input" accept=".json,.sql,.txt,application/json,text/plain" hidden>
