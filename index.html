@@ -11,7 +11,7 @@
   <title>ER Diagram Builder</title>
   <script src="theme.js?v=3"></script>
   <link rel="stylesheet" href="icons.css?v=1">
-  <link rel="stylesheet" href="style.css?v=9">
+  <link rel="stylesheet" href="style.css?v=10">
 </head>
 <body>
   <div id="app">
@@ -93,7 +93,7 @@
           <g id="overlay-layer"></g>
         </svg>
         <div id="start">
-          <p>Pick a shape in the bar above, then click here to place it.</p>
+          <p>Pick a shape in the bar above, then <span class="by-mouse">click</span><span class="by-finger">tap</span> here to place it.</p>
           <p>Connect joins two shapes with a line.</p>
           <div>
             <button class="prop-btn main" id="start-example">Open an example</button>
@@ -103,7 +103,7 @@
         <div id="title-block">
           <div class="tb-title">
             <label for="doc-title">Title</label>
-            <input id="doc-title" type="text" maxlength="80" placeholder="Untitled" autocomplete="off" spellcheck="false">
+            <input id="doc-title" type="text" maxlength="80" placeholder="Untitled" autocomplete="off" spellcheck="false" enterkeyhint="done">
           </div>
           <div class="tb-count" id="doc-count"></div>
           <div class="tb-scale">
@@ -132,7 +132,7 @@
             <button class="prop-btn" id="render-btn" title="Replace the diagram with what this text describes">Draw this</button>
           </div>
           <div class="tab-pane active" id="pane-er">
-            <textarea id="er-input" spellcheck="false" aria-label="ER notation" placeholder="ENTITY Student: *id, name, {email}, age()&#10;WEAK Grade: ~term, letter&#10;IDENT earns (Student, Grade) 1:N partial/total"></textarea>
+            <textarea id="er-input" spellcheck="false" autocapitalize="off" autocorrect="off" autocomplete="off" aria-label="ER notation" placeholder="ENTITY Student: *id, name, {email}, age()&#10;WEAK Grade: ~term, letter&#10;IDENT earns (Student, Grade) 1:N partial/total"></textarea>
             <p id="draft-note" hidden>Not drawn yet. <button class="link" id="draft-drop">Go back to the diagram's text</button></p>
             <button class="copy-btn" data-target="er-input">Copy</button>
           </div>
@@ -152,7 +152,7 @@
     </div>
     <div class="dlg-body">
       <p>Paste a script from MySQL, Postgres, SQLite or SQL Server. Foreign keys become relationships, and a table that only joins others becomes a many-to-many. It replaces what's on the canvas; Undo brings that back.</p>
-      <textarea id="import-sql" spellcheck="false" aria-label="SQL script" placeholder="CREATE TABLE student (&#10;  student_id INT PRIMARY KEY,&#10;  name VARCHAR(80)&#10;);"></textarea>
+      <textarea id="import-sql" spellcheck="false" autocapitalize="off" autocorrect="off" autocomplete="off" aria-label="SQL script" placeholder="CREATE TABLE student (&#10;  student_id INT PRIMARY KEY,&#10;  name VARCHAR(80)&#10;);"></textarea>
       <p id="import-say" role="alert"></p>
       <div class="dlg-row">
         <label class="prop-btn file-btn">Choose a .sql file<input type="file" id="import-file" accept=".sql,.txt,text/plain"></label>
@@ -203,6 +203,6 @@
   <script src="notation.js?v=2"></script>
   <script src="sql.js?v=2"></script>
   <script src="layout.js?v=1"></script>
-  <script src="app.js?v=7"></script>
+  <script src="app.js?v=8"></script>
 </body>
 </html>

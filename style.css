@@ -265,6 +265,77 @@ kbd { font: 12px var(--mono); padding: 0 5px; border: 1px solid var(--line); bor
   .help-cols { grid-template-columns: 1fr; }
 }
 
+/* FINGERS: an iPhone upright and sideways */
+.by-finger { display: none; }
+@media (pointer: coarse) {
+  .by-mouse { display: none; }
+  .by-finger { display: inline; }
+  body { position: fixed; inset: var(--seen-top, 0px) 0 auto; height: var(--seen, 100dvh); }
+  #app { height: 100%; }
+  input[type="text"], textarea, select, .attr-item select.attr-type-select { font-size: 16px !important; }
+  .tbtn, .cmd, .tmenu-list button, .tmenu-check, .prop-btn, #doc-title, .checks button, .check, .copy-btn, .tab-btn, #text-toggle, #render-btn,
+  .prop-group input[type="text"], .prop-group select, .attr-item select, .attr-flag, .attr-remove, .line-list .link, .draft-note .link { min-height: 44px; }
+  .cmd, .attr-flag, .attr-remove, .dlg-close, .tb-scale button, .tab-btn { min-width: 44px; }
+  .tb-scale button, .dlg-close { height: 44px; }
+  #zoom-fit-btn { padding: 0 10px; }
+  .cmd { display: flex; align-items: center; justify-content: center; }
+  .line-list .link { min-width: 44px; }
+  #draft-note .link { padding: 12px 0; }
+  .btn-row { gap: 8px; margin-bottom: 8px; }
+  .attr-flags { gap: 6px; }
+  #toolbar > a.j4-back.j4-back { min-width: 44px; min-height: 44px; padding: 12px 0; }
+  input[type="checkbox"] { width: 20px; height: 20px; }
+  .tmenu-list { max-height: calc(var(--seen, 100dvh) - 150px); overflow-y: auto; overscroll-behavior: contain; }
+  .tmenu-list > * { flex: none; }
+  #props-section, textarea, .dlg-body { overscroll-behavior: contain; }
+  dialog[open] { display: flex; flex-direction: column; }
+  .dlg-head { flex: none; }
+  .copy-btn { padding: 2px 12px; }
+  .copy-btn + *, #er-input, #schema-output { padding-right: 78px; }
+  /* a tap leaves its hover behind */
+  .tbtn:not(.active):hover, .cmd:hover { background: none; color: inherit; }
+  .tmenu[open] > .cmd { background: var(--hover); color: var(--ink); }
+  .prop-btn:not(.main):hover, .tb-scale button:hover, .attr-flag:not(.active):hover { background: none; border-color: transparent; }
+  .prop-btn:not(.main):hover { border-color: var(--line); }
+
+  /* the keyboard is up: the tools go, the field and the drawing stay */
+  body.typing #toolbar, body.typing #status { display: none; }
+  body.typing:not(:has(#doc-title:focus)) #title-block { display: none; }
+  body.typing dialog { margin-top: calc(var(--seen-top) + 6px); max-height: calc(var(--seen) - 12px); }
+  body.typing .dlg-body { padding-top: 0; }
+  body.typing .dlg-body > p:first-child { display: none; }
+  body.typing #import-sql { height: max(70px, calc(var(--seen) - 190px)); }
+}
+@media (pointer: coarse) and (max-width: 700px) {
+  #undo-btn, #redo-btn { font-size: 0; --icon-gap: 0; }
+  #layout-btn { --icon-gap: 6px; }
+  body.typing #side-panel { height: 62%; }
+  body.typing:has(#text-section textarea:focus) #canvas-wrap, body.typing:has(#text-section textarea:focus) #props-section { display: none; }
+  body.typing:has(#text-section textarea:focus) :is(#side-panel, #text-section:not(.collapsed)) { height: 100% !important; }
+  body.typing:has(#doc-title:focus) #side-panel, body.typing #text-section.collapsed { display: none; }
+}
+@media (pointer: coarse) and (max-width: 700px) and (max-height: 500px) {
+  #start p + p, #start-import { display: none; }
+  #side-panel { height: 34%; }
+}
+@media (pointer: coarse) and (min-width: 701px) and (max-width: 1000px) {
+  /* sideways every line counts: one row of tools, the words under their drawings */
+  #toolbar { flex-wrap: nowrap; justify-content: space-between; gap: 0; padding: 0 6px; }
+  .tbtn { flex-direction: column; justify-content: center; gap: 3px; min-width: 44px; padding: 0 5px; font-size: 12px; }
+  .shapes { padding-left: 4px; }
+  .cmds .gap, #delete-btn, #help-btn { display: none; }
+  #undo-btn, #redo-btn, #layout-btn { font-size: 0; --icon-gap: 0; }
+  .tmenu { position: static; }
+  .tmenu-list { right: 6px; top: 46px; max-height: calc(var(--seen, 100dvh) - 54px); }
+  #side-panel { width: 280px; }
+  #title-block { min-height: 44px; }
+  .tb-title label { display: none; }
+  #text-section:not(.collapsed) { height: 75%; max-height: none; min-height: 0; }
+  body.typing:has(#text-section textarea:focus) #props-section { display: none; }
+  body.typing:has(#text-section textarea:focus) #text-section { height: 100% !important; }
+  .help-cols { grid-template-columns: 1fr 1fr; }
+}
+
 @media print {
   #toolbar, #side-panel, #resize-handle, #status, #start, .tb-scale, .tb-count, #doc-title:placeholder-shown { display: none !important; }
   body, #app, #canvas { background: #fff; }

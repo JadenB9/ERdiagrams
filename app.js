@@ -45,6 +45,7 @@
   const history = { undo: [], redo: [], last: null, key: null, at: 0 };
 
   const pointers = new Map();
+  const FINGERS = window.matchMedia('(pointer: coarse)');
   let lastTap = { id: null, at: 0 };
   let statusTimer = null, holdTimer = null;
   let report = null;  // what the last import or Draw couldn't use, shown in the side panel
@@ -74,7 +75,10 @@
     setupDialog('help', 'help-btn');
     setupImport();
     setupTitle();
-    window.addEventListener('resize', updateViewBox);
+    // the canvas changes size with the window, and with the panel and the keyboard beside it
+    if (window.ResizeObserver) new ResizeObserver(updateViewBox).observe(svg);
+    else window.addEventListener('resize', updateViewBox);
+    followKeyboard();
     updateViewBox();
     let draft = null;
     try { draft = localStorage.getItem('erDraft'); } catch (e) {}
@@ -92,6 +96,52 @@
         .then(() => { measured.clear(); render(); }, () => {});
     }
     window.addEventListener('beforeprint', () => { if (state.elements.length) centerView(); });
+  }
+
+  // An iPhone's keyboard lies over the page instead of making it smaller. While one is up the
+  // page takes just the part above it, and the tools make room (body.typing in style.css).
+  function followKeyboard() {
+    const seen = window.visualViewport, root = document.documentElement;
+    if (!seen || !FINGERS.matches) return;
+    let width = 0, full = 0, before = null, after = null;
+    const look = () => {
+      if (seen.scale > 1.05) return;
+      if (Math.round(seen.width) !== width) { width = Math.round(seen.width); full = 0; }
+      full = Math.max(full, seen.height, root.clientHeight);
+      const at = document.activeElement;
+      const typing = full - seen.height > 140 && !!at && at.matches('input, textarea, select');
+      root.style.setProperty('--seen', typing ? seen.height + 'px' : '100dvh');
+      root.style.setProperty('--seen-top', typing ? seen.offsetTop + 'px' : '0px');
+      const was = document.body.classList.contains('typing');
+      document.body.classList.toggle('typing', typing);
+      const v = state.viewBox;
+      if (!typing) {
+        // back to where the canvas was, unless somebody has moved it since
+        if (was && after && v.x === after.x && v.y === after.y) { v.x = before.x; v.y = before.y; requestAnimationFrame(updateViewBox); }
+        after = null;
+        return;
+      }
+      if (!was) before = { x: v.x, y: v.y };
+      requestAnimationFrame(() => {
+        at.scrollIntoView({ block: 'nearest' });
+        if (!was) { showSelected(); after = { x: state.viewBox.x, y: state.viewBox.y }; }
+      });
+    };
+    ['resize', 'scroll'].forEach(t => seen.addEventListener(t, look));
+    ['focusin', 'focusout'].forEach(t => document.addEventListener(t, () => setTimeout(look, 60)));
+  }
+
+  // Brings the shape being edited back into a canvas that has just become smaller.
+  function showSelected() {
+    const el = state.selectedId === null ? null : getElement(state.selectedId);
+    if (!el) return;
+    updateViewBox();
+    const v = state.viewBox, b = elemBox(el);
+    if (b.x >= v.x && b.y >= v.y && b.x + b.w <= v.x + v.w && b.y + b.h <= v.y + v.h) return;
+    v.x = b.x + b.w / 2 - v.w / 2;
+    v.y = Math.min(b.y - 10, b.y + b.h / 2 - v.h / 2);
+    if (b.h + 20 > v.h) v.y = b.y - 10;
+    updateViewBox();
   }
 
   function setupResizeHandle() {
@@ -855,7 +905,7 @@
       state.connections = state.connections.filter(c => c.id !== state.selectedConnId);
       state.selectedConnId = null;
     } else {
-      setStatus('Nothing is selected. Click a shape or a line first.');
+      setStatus(`Nothing is selected. ${FINGERS.matches ? 'Tap' : 'Click'} a shape or a line first.`);
       return;
     }
     showDefaultProps(); render(); saveState();
@@ -1033,7 +1083,7 @@
       selectConnection(conn.id); saveState();
       setStatus('Joined ' + nameOf(getElement(conn.fromId)) + ' and ' + nameOf(getElement(id)));
     } else {
-      setStatus(isEntity(getElement(id)) ? 'That is the same shape. To relate an entity to itself, join it to a relationship twice.' : 'That is the same shape. Click a different one.');
+      setStatus(isEntity(getElement(id)) ? 'That is the same shape. To relate an entity to itself, join it to a relationship twice.' : `That is the same shape. ${FINGERS.matches ? 'Tap' : 'Click'} a different one.`);
     }
   }
 
@@ -1430,7 +1480,7 @@
   function keyHtml() {
     return '<ul class="key">' + KEY.map(([art, text]) =>
       `<li><svg class="er-svg" viewBox="0 0 44 28" width="44" height="28" aria-hidden="true">${art}</svg>${text}</li>`).join('') + '</ul>' +
-      (window.matchMedia('(pointer: coarse)').matches ? '<p class="key-touch">Two fingers zoom. Hold a shape to select more than one.</p>' : '');
+      (FINGERS.matches ? '<p class="key-touch">Two fingers zoom. Tap a shape twice to rename it. Hold one to select more than one.</p>' : '');
   }
 
   const TYPE_NAMES = { entity: 'Entity', 'weak-entity': 'Weak entity', relationship: 'Relationship', 'identifying-rel': 'Identifying relationship' };
@@ -1442,13 +1492,13 @@
       <select id="prop-type">
         ${TYPES.map(t => `<option value="${t}" ${el.type === t ? 'selected' : ''}>${TYPE_NAMES[t]}</option>`).join('')}
       </select></div>`;
-    html += `<div class="prop-group"><label for="prop-name">Name</label><input type="text" id="prop-name" maxlength="80" value="${esc(el.name)}"></div>`;
+    html += `<div class="prop-group"><label for="prop-name">Name</label><input type="text" id="prop-name" maxlength="80" autocomplete="off" autocorrect="off" enterkeyhint="done" value="${esc(el.name)}"></div>`;
     html += `<div class="prop-group"><h4>Attributes</h4><ul class="attr-list" id="attr-list">`;
     (el.attributes || []).forEach((attr, i) => {
       // a type typed in the text format (e.g. VARCHAR(40)) gets its own option
       // instead of the dropdown claiming it's "Auto"
       const types = attr.dataType && !SQL_TYPES.includes(attr.dataType) ? SQL_TYPES.concat(attr.dataType) : SQL_TYPES;
-      html += `<li class="attr-item"><input type="text" value="${esc(attr.name)}" class="attr-name-input" data-idx="${i}" maxlength="80" aria-label="Attribute ${i + 1} name">
+      html += `<li class="attr-item"><input type="text" value="${esc(attr.name)}" class="attr-name-input" data-idx="${i}" maxlength="80" autocomplete="off" autocapitalize="off" autocorrect="off" enterkeyhint="next" aria-label="Attribute ${i + 1} name">
         <select class="attr-type-select" data-idx="${i}" aria-label="Attribute ${i + 1} SQL type">
           <option value="" ${!attr.dataType ? 'selected' : ''}>Auto</option>
           ${types.map(t => `<option value="${esc(t)}" ${attr.dataType === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}
@@ -1545,7 +1595,7 @@
         ${few ? '<p>Needs three or more.</p>' : ''}
       </div>
       <div class="prop-group"><button class="prop-btn" id="multi-dup" title="Duplicate (Ctrl/Cmd+D)">Duplicate</button> <button class="prop-btn danger" id="multi-del">Delete all</button></div>
-      <p>${window.matchMedia('(pointer: coarse)').matches ? 'Hold a shape to add or remove it.' : '<kbd>Shift</kbd>+click adds or removes one.'}</p>`);
+      <p>${FINGERS.matches ? 'Hold a shape to add or remove it.' : '<kbd>Shift</kbd>+click adds or removes one.'}</p>`);
     propsContent.querySelectorAll('[data-align]').forEach(b => { b.onclick = () => alignSelected(b.dataset.align); });
     propsContent.querySelectorAll('[data-dist]').forEach(b => { b.onclick = () => distributeSelected(b.dataset.dist); });
     document.getElementById('multi-dup').onclick = duplicateSelected;
@@ -1560,7 +1610,7 @@
     html += `<label class="check"><input type="checkbox" id="ca-from" ${conn.arrowFrom ? 'checked' : ''}> At most one ${name(fe)} (arrow)</label>`;
     html += `<label class="check"><input type="checkbox" id="ca-to" ${conn.arrowTo ? 'checked' : ''}> At most one ${name(te)} (arrow)</label>`;
     html += `<label class="check"><input type="checkbox" id="c-dbl" ${conn.isDouble ? 'checked' : ''}> Total participation (double line)</label></div>`;
-    html += `<div class="prop-group"><label for="c-lbl">Label</label><input type="text" id="c-lbl" maxlength="60" value="${esc(conn.label || '')}"></div>`;
+    html += `<div class="prop-group"><label for="c-lbl">Label</label><input type="text" id="c-lbl" maxlength="60" autocomplete="off" enterkeyhint="done" value="${esc(conn.label || '')}"></div>`;
     const direct = isEntity(fe) && isEntity(te);
     if (direct) html += '<div class="prop-group"><p>Two entities need a relationship between them.</p><button class="prop-btn" id="c-rel">Put one on this line</button></div>';
     html += `<div class="prop-group"><button class="prop-btn" id="c-swap">Swap ends</button> <button class="prop-btn danger" id="c-del">Delete</button></div>`;
