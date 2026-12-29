@@ -8,7 +8,7 @@ const ER_SAMPLES = {
 
 ENTITY Club: *club_id, name, town, {colors}
 ENTITY Ballpark: *park_id, name, street, seats:INT
-ENTITY Game: *game_id, first_pitch:DATETIME, status, final_score()
+ENTITY Game: *game_id, first_pitch:TIMESTAMP, status, final_score()
 ENTITY Player: *player_id, name, shirt_no:INT
 ENTITY Umpire: *umpire_id, name, phone
 WEAK Inning: ~number:INT, home_runs_in:INT, away_runs_in:INT

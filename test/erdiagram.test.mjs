@@ -184,3 +184,103 @@ test('layout: nothing overlaps, and the same diagram always lands the same way',
     }
   }
 });
+
+// ---- found by using every feature of the page in December 2026; one test for each bug ----
+
+const table = (s, name) => (s.match(new RegExp(`CREATE TABLE "?${name}"? \\(([\\s\\S]*?)\\n\\);`)) || [])[1] || '';
+
+test('notation: the part an entity plays in a relationship is kept', () => {
+  const text = 'ENTITY Person: *id\nENTITY "Same as before": *id\n\nREL manages (Person as boss, Person as "worker, any") 1:N partial/partial\nREL r ("Same as before", Person) M:N partial/partial';
+  const d = parse(text);
+  assert.deepEqual(d.problems, []);
+  assert.deepEqual(d.rels[0].ends.map(e => [e.name, e.role]), [['Person', 'boss'], ['Person', 'worker, any']]);
+  assert.equal(d.rels[1].ends[0].name, 'Same as before');
+  assert.deepEqual(parse(write(d)), d);
+  // without quotes too, as long as there is an entity by that name
+  assert.equal(parse('ENTITY Same as before: *id\nENTITY B: *id\nREL r (Same as before, B) 1:N').rels[0].ends[0].name, 'Same as before');
+});
+
+test('notation: a line between two entities leaves a note, not silence', () => {
+  assert.match(write({ entities: [], rels: [], loose: [['A', 'B']] }), /^# A and B are joined with no relationship/m);
+});
+
+test('SQL out: types are guessed from whole words, camel case and spaces included', () => {
+  const s = table(sql.write(parse('ENTITY Student: *studentID, candidate, update_count, birthdate, End Date, costume, unit price, created_at')), 'student');
+  for (const line of ['student_id INT NOT NULL', 'candidate VARCHAR', 'update_count INT', 'birthdate DATE', 'end_date DATE', 'costume VARCHAR', 'unit_price DECIMAL', 'created_at TIMESTAMP']) assert.ok(s.includes('\n  ' + line), line + '\n' + s);
+});
+
+test('SQL out: a pointer has the type of what it points at', () => {
+  const s = sql.write(parse('ENTITY Customer: *customer_id\nENTITY Purchase: *id, customer_id:VARCHAR(10)\nREL places (Customer, Purchase) 1:N partial/total'));
+  assert.match(table(s, 'purchase'), /customer_id INT NOT NULL/);
+});
+
+test('SQL out: a pointer never takes over a key that means something else, or one column twice', () => {
+  const a = sql.write(parse('ENTITY Student:\nENTITY Bed: *student_id:VARCHAR(20)\nREL sleeps (Student, Bed) 1:N'));
+  assert.match(table(a, 'bed'), /student_id VARCHAR\(20\) NOT NULL,\n {2}sleeps_id INT/);
+  const b = table(sql.write(parse('ENTITY Order: *order_id, *id\nENTITY Box: *no\nREL holds (Order, Box) 1:N')), 'box');
+  assert.match(b, /FOREIGN KEY \(order_id, order_id_2\) REFERENCES "order" \(order_id, id\)/);
+  // one-to-one with the same key: the key is the pointer
+  const c = table(sql.write(parse('ENTITY Person: *person_id\nENTITY Student: *person_id\nREL is (Person, Student) 1:1 partial/total')), 'student');
+  assert.equal(c.trim(), 'person_id INT NOT NULL,\n  PRIMARY KEY (person_id),\n  CONSTRAINT "is" FOREIGN KEY (person_id) REFERENCES person (person_id)');
+});
+
+test('SQL out: values lists from MySQL become text, and constraints are not named like a table', () => {
+  const s = sql.write(sql.read("CREATE TABLE `t` (`id` int PRIMARY KEY, `a` enum('x','y'), `b` set('x'))"));
+  assert.doesNotMatch(s, /ENUM|SET/);
+  const m = sql.write(parse('ENTITY A: *id\nENTITY B: *id\nREL likes (A, B) M:N'));
+  assert.match(m, /CONSTRAINT likes_a FOREIGN KEY[\s\S]*CONSTRAINT likes_b FOREIGN KEY/);
+});
+
+test('SQL in: odd column names and types do not lose a column, and a table that points at itself does not crash', () => {
+  const cols = s => sql.read(s).entities.map(e => e.name + ': ' + e.attributes.map(a => a.name + ' ' + a.dataType).join(', '));
+  assert.deepEqual(cols('CREATE TABLE lesson (id INT PRIMARY KEY, period VARCHAR(20), PERIOD FOR SYSTEM_TIME (a, b))'), ['lesson: id INT, period VARCHAR(20)']);
+  assert.deepEqual(cols('CREATE TABLE u (id INT PRIMARY KEY, a INT, UNIQUE NULLS NOT DISTINCT (a))'), ['u: id INT, a INT']);
+  assert.deepEqual(cols('CREATE TABLE d (n VARCHAR2(14 BYTE), s public.status, t "hr"."kind")'), ['d: n VARCHAR2(14), s STATUS, t KIND']);
+  const self = sql.read('CREATE TABLE a (x INT, y INT, FOREIGN KEY (x) REFERENCES a(x), FOREIGN KEY (y) REFERENCES b(y)); CREATE TABLE b (y INT PRIMARY KEY)');
+  assert.deepEqual(self.entities.map(e => e.name), ['a', 'b']);
+  assert.doesNotThrow(() => sql.write(self));
+});
+
+test('SQL in: rows, functions and backslashes in a dump do not swallow what follows', () => {
+  const d = sql.read(`CREATE TABLE public.club (id integer NOT NULL, folder text DEFAULT 'C:\\', kind text);
+COPY public.club (id, folder, kind) FROM stdin;
+1	O'Brien	x
+\\.
+
+CREATE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN -- don't
+ END; $$;
+CREATE TABLE public.member (id integer NOT NULL, club_id integer NOT NULL, note text DEFAULT E'it\\'s');
+ALTER TABLE ONLY public.club ADD CONSTRAINT club_pkey PRIMARY KEY (id);
+ALTER TABLE ONLY public.member ADD CONSTRAINT member_fkey FOREIGN KEY (club_id) REFERENCES public.club(id);`);
+  assert.deepEqual(d.problems, []);
+  assert.deepEqual(d.entities.map(colNames), [['*id', 'folder', 'kind'], ['id', 'note']]);
+  assert.deepEqual(d.rels.map(r => r.ends.map(e => e.name)), [['club', 'member']]);
+  // in MySQL the backslash does escape
+  assert.deepEqual(colNames(sql.read("CREATE TABLE `t` (`a` varchar(9) DEFAULT 'it\\'s', `b` int)").entities[0]), ['a', 'b']);
+});
+
+test('SQL in: one ADD for several things, with or without brackets', () => {
+  const d = sql.read(`CREATE TABLE a (id INT); CREATE TABLE b (id INT, a_id INT);
+ALTER TABLE a ADD (CONSTRAINT pk_a PRIMARY KEY (id), extra VARCHAR2(5));
+ALTER TABLE b ADD CONSTRAINT pk_b PRIMARY KEY (id), CONSTRAINT fk_b FOREIGN KEY (a_id) REFERENCES a (id);`);
+  assert.deepEqual(d.entities.map(colNames), [['*id', 'extra'], ['*id']]);
+  assert.equal(d.rels.length, 1);
+});
+
+test('SQL out: the examples and keywords as names run in SQLite', async (t) => {
+  let sqlite;
+  try { sqlite = await import('node:sqlite'); } catch (e) { return t.skip('this Node has no SQLite'); }
+  const run = text => { const db = new sqlite.DatabaseSync(':memory:'); db.exec('PRAGMA foreign_keys = ON;' + text); return db; };
+  const samples = new Function((await import('node:fs')).readFileSync(new URL('../samples.js', import.meta.url), 'utf8') + ';return ER_SAMPLES;')();
+  for (const [name, s] of Object.entries(samples)) {
+    const d = parse(s.text());
+    assert.deepEqual(d.problems, [], name);
+    const db = run(sql.write(d)), tables = db.prepare("select name from sqlite_master where type = 'table'").all().map(x => x.name);
+    assert.ok(tables.length >= d.entities.length, name);
+    // every pointer names the whole key of the table it points at
+    for (const x of tables) {
+      for (const f of db.prepare(`pragma foreign_key_list("${x}")`).all()) assert.ok(db.prepare(`pragma table_info("${f.table}")`).all().some(c => c.pk && c.name === f.to), `${name}: ${x}.${f.from}`);
+    }
+  }
+  for (const word of 'order group user table transaction commit add if escape index values check to'.split(' ')) assert.doesNotThrow(() => run(sql.write(parse(`ENTITY ${word}: *id, ${word}`))), word);
+});

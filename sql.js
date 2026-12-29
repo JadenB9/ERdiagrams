@@ -3,10 +3,17 @@
 (function (root) {
   'use strict';
 
-  const RESERVED = new Set(('all and any as asc between both by case check column constraint create cross current_date default delete desc ' +
-    'distinct drop else end except exists false for foreign from full grant group having in index inner insert intersect into is join key ' +
-    'leading left like limit natural not null offset on or order outer primary references right row rows select session set some table then ' +
-    'to trailing true union unique update user using values view when where with').split(' '));
+  // Words that can't be a bare table or column name in Postgres, SQLite or MySQL.
+  const RESERVED = new Set(('add all alter analyse analyze and any array as asc asymmetric authorization autoincrement before between binary both ' +
+    'by call case cast change character check collate collation column commit concurrently condition constraint create cross current_catalog ' +
+    'current_date current_role current_schema current_time current_timestamp current_user database default deferrable delete desc describe ' +
+    'distinct do drop each else empty end escape except exists explain false fetch float for foreign freeze from full function generated grant ' +
+    'group groups having if ilike in index initially inner insert int interval intersect into is isnull join key keys lag lateral lead leading ' +
+    'leave left like limit lines load localtime localtimestamp lock loop match natural not nothing notnull null of offset on only option or ' +
+    'order out outer over overlaps partition placing primary procedure range rank read recursive references release rename repeat replace ' +
+    'require restrict return returning revoke right row rows schema select session session_user set show signal similar some symmetric system ' +
+    'table tablesample then to trailing transaction trigger true union unique unlock update usage use user using values variadic verbose view ' +
+    'when where while window with write').split(' '));
 
   // ---------- writing ----------
 
@@ -18,10 +25,12 @@
   function ident(name) { return RESERVED.has(name) || /^\d|[^a-z0-9_]/.test(name) ? `"${name}"` : name; }
 
   function guessType(name) {
-    const n = name.toLowerCase();
-    if (n === 'id' || n.endsWith('_id') || n === 'year' || n === 'age') return 'INT';
-    if (n.includes('date')) return 'DATE';
-    if (n.includes('price') || n.includes('salary') || n.includes('cost') || n.includes('amount')) return 'DECIMAL(10,2)';
+    // whole words, so a candidate isn't a date and a costume isn't a cost
+    const words = snake(name).split('_'), last = words[words.length - 1];
+    if (/^(id|year|age|count|quantity)$/.test(last)) return 'INT';
+    if (words.length > 1 && last === 'at') return 'TIMESTAMP';
+    if (words.some(w => w === 'date' || /^(birth|start|end|due|hire|order|ship|release)date$/.test(w))) return 'DATE';
+    if (words.some(w => /^(price|salary|cost|amount)s?$/.test(w))) return 'DECIMAL(10,2)';
     return 'VARCHAR(255)';
   }
 
@@ -29,6 +38,8 @@
     if (!attr.dataType) return guessType(attr.name);
     if (attr.dataType === 'VARCHAR') return 'VARCHAR(255)';
     if (attr.dataType === 'DECIMAL') return 'DECIMAL(10,2)';
+    // MySQL's lists of allowed values; the diagram doesn't keep the values
+    if (/^(ENUM|SET)$/i.test(attr.dataType)) return 'VARCHAR(255)';
     return attr.dataType;
   }
 
@@ -67,12 +78,22 @@
 
     // Copies the key of `target` into table t and returns the column names. A second
     // pointer to the same table, or one from a table to itself, is named after its relationship.
-    const point = (t, target, relName, notNull, prefix) => {
-      if (target.t === t || target.t.key.some(k => t.fks.some(fk => fk.cols.includes(pointerName(target.t, k.name))))) prefix = prefix || snake(relName);
+    // A column of t's own key only doubles as the pointer in a one-to-one with the same key.
+    const point = (t, target, relName, notNull, prefix, oneToOne) => {
+      const taken = k => {
+        const c = t.key.find(x => x.name === pointerName(target.t, k.name));
+        return c && !(oneToOne && c.type === pointerType(k.type));
+      };
+      if (target.t === t || target.t.key.some(taken) || target.t.key.some(k => t.fks.some(fk => fk.cols.includes(pointerName(target.t, k.name))))) prefix = prefix || snake(relName);
+      const mine = new Set();
       const cols = target.t.key.map(k => {
-        const name = prefix ? unique(prefix + '_' + k.name, new Set(t.cols.map(c => c.name))) : pointerName(target.t, k.name);
+        // a key of both order_id and id would give order_id twice
+        const plain = pointerName(target.t, k.name), again = mine.has(plain);
+        const name = prefix || again ? unique(prefix ? prefix + '_' + k.name : plain, new Set(t.cols.map(c => c.name))) : plain;
+        mine.add(name);
         const have = t.cols.find(c => c.name === name);
-        if (have) { if (notNull) have.notNull = true; }
+        // an attribute with the same name becomes the pointer, and has to match what it points at
+        if (have) { have.type = pointerType(k.type); if (notNull) have.notNull = true; }
         else t.cols.push({ name, type: pointerType(k.type), notNull: !!notNull });
         return name;
       });
@@ -138,7 +159,10 @@
         const t = addTable(snake(r.name));
         const keys = r.ends.map((en, i) => {
           const again = r.ends.findIndex(o => o.name === en.name) < i;
-          return { en, cols: point(t, byName.get(en.name), r.name, true, again ? 'other' : '') };
+          const cols = point(t, byName.get(en.name), r.name, true, again ? 'other' : '');
+          // SQL Server doesn't let a constraint have the name of its table
+          t.fks[t.fks.length - 1].name = t.name + '_' + byName.get(en.name).t.name;
+          return { en, cols };
         });
         const many = keys.filter(k => !k.en.one);
         const names = [...new Set((many.length ? many : keys.slice(0, 1)).flatMap(k => k.cols))];
@@ -151,8 +175,8 @@
       if (!holder) holder = r.ends[0].total && !r.ends[1].total ? r.ends[0] : r.ends[1];
       const target = r.ends.find(en => en !== holder);
       const node = byName.get(holder.name);
-      const cols = point(node.t, byName.get(target.name), r.name, holder.total);
-      if (holder.one) node.t.uniques.push(cols);
+      const cols = point(node.t, byName.get(target.name), r.name, holder.total, '', holder.one);
+      if (holder.one && !(cols.length === node.t.key.length && node.t.key.every(c => cols.includes(c.name)))) node.t.uniques.push(cols);
       addExtra(node.t);
     });
 
@@ -174,7 +198,7 @@
     tables.forEach(t => visit(t, new Set()));
 
     const list = names => names.map(ident).join(', ');
-    const constraintNames = new Set();
+    const constraintNames = new Set(tables.map(t => t.name));
     const fkLine = fk => `CONSTRAINT ${ident(unique(fk.name, constraintNames))} FOREIGN KEY (${list(fk.cols)}) REFERENCES ${ident(fk.table.name)} (${list(fk.refs)})`;
     const out = [`-- ${(title || 'ER diagram').replace(/[\r\n]+/g, ' ')}`, ''];
     order.forEach(t => {
@@ -199,15 +223,21 @@
   // Words are { v, q } with q set for quoted names; punctuation and strings are { p }.
   function tokenize(sql) {
     const out = [];
-    const re = /--[^\n]*|#[^\n]*|\/\*[\s\S]*?(?:\*\/|$)|'(?:[^'\\]|''|\\.)*'?|"((?:[^"]|"")*)"?|`((?:[^`]|``)*)`?|\[([^\]]*)\]?|([\p{L}_@$][\p{L}\p{N}_$@]*)|(\d[\w.]*)|\s+|([^])/gu;
-    for (const m of String(sql).matchAll(re)) {
+    // the rows of a pg_dump file aren't SQL, and one apostrophe in them would swallow the rest
+    const text = String(sql).replace(/^COPY\s[^;]*\sFROM\s+stdin[^;]*;[^]*?^\\\.[ \t\r]*$/gim, '');
+    // a backslash only escapes the next character in MySQL, and in Postgres strings that start with E
+    const mysql = /`|\bENGINE\s*=|\bAUTO_INCREMENT\b/i.test(text);
+    const string = (mysql ? '' : "[eE]") + "'(?:[^'\\\\]|''|\\\\[^])*'?" + (mysql ? '' : "|'(?:[^']|'')*'?");
+    const re = new RegExp(String.raw`--[^\n]*|#[^\n]*|\/\*[^]*?(?:\*\/|$)|\$(?:\w*)\$[^]*?\$\w*\$|(?:${string})|"((?:[^"]|"")*)"?|` +
+      '`((?:[^`]|``)*)`?|' + String.raw`\[([^\]]*)\]?|([\p{L}_@$][\p{L}\p{N}_$@]*)|(\d[\w.]*)|\s+|([^])`, 'gu');
+    for (const m of text.matchAll(re)) {
       if (m[1] !== undefined) out.push({ v: m[1].replace(/""/g, '"'), q: true });
       else if (m[2] !== undefined) out.push({ v: m[2].replace(/``/g, '`'), q: true });
       else if (m[3] !== undefined) { if (/\D/.test(m[3])) out.push({ v: m[3], q: true }); }  // [] and [3] are array types
       else if (m[4] !== undefined) out.push({ v: m[4] });
       else if (m[5] !== undefined) out.push({ v: m[5], num: true });
       else if (m[6] !== undefined) out.push({ p: m[6] });
-      else if (m[0][0] === "'") out.push({ p: 'str' });
+      else if (/^(e?'|\$)/i.test(m[0])) out.push({ p: 'str' });
     }
     return out;
   }
@@ -260,10 +290,12 @@
     let i = 1;
     const type = [];
     while (i < toks.length && toks[i].v !== undefined && (!COLUMN_WORDS.has(toks[i].v.toUpperCase()) || (!type.length && isWord(toks[i], 'CHARACTER')))) {
+      if (isPunc(toks[i + 1], '.')) { i += 2; continue; }  // public.status is the type status
       type.push(toks[i].v.toUpperCase());
       i++;
       if (isPunc(toks[i], '(')) {
         const g = group(toks, i);
+        g.inner = g.inner.filter((t, j) => !(j && (isWord(t, 'BYTE') || isWord(t, 'CHAR'))));  // Oracle's VARCHAR2(20 BYTE)
         // ENUM('a','b') and friends: the list is too long for a diagram
         if (g.inner.length && g.inner.every(t => t.num || isPunc(t, ',') || isWord(t, 'MAX'))) type[type.length - 1] += '(' + g.inner.map(t => t.p || t.v).join('') + ')';
         i = g.end + 1;
@@ -296,7 +328,7 @@
       if (at > 0) table.fks.push({ name, cols: firstWords(g.inner), ...readReference(toks, at) });
       return true;
     }
-    if (isWord(toks[i], 'UNIQUE') && (i > 0 || open === i + 1 || isWord(toks[i + 1], 'KEY') || isWord(toks[i + 1], 'INDEX') || open === i + 2)) {
+    if (isWord(toks[i], 'UNIQUE')) {
       if (open > 0) table.uniques.push(firstWords(group(toks, open).inner));
       return true;
     }
@@ -306,7 +338,8 @@
       // KEY name (cols), unlike a column called "key" with a type such as VARCHAR(20)
       return !group(toks, open).inner.every(t => t.num);
     }
-    return isWord(toks[0], 'LIKE') || isWord(toks[0], 'PERIOD');
+    // PERIOD FOR SYSTEM_TIME, unlike a column called "period"
+    return isWord(toks[0], 'LIKE') || (isWord(toks[0], 'PERIOD') && isWord(toks[1], 'FOR'));
   }
 
   function readTables(sql) {
@@ -355,12 +388,23 @@
         const { name, next } = readName(st, i);
         const table = find(name);
         if (!table) { if (name !== undefined) problems.push(`ALTER TABLE ${name}: that table isn't in the script`); return; }
+        const take = part => {
+          if (isPunc(part[0], '(')) splitCommas(group(part, 0).inner).forEach(take);  // Oracle: ADD (a INT, b INT)
+          else if (part.length > 1 && !readConstraint(part, table) && part[0].v !== undefined) table.cols.push(readColumn(part, table));
+        };
+        let adding = false;
         splitCommas(st.slice(next)).forEach(part => {
           const add = part.findIndex(t => isWord(t, 'ADD'));
-          if (add < 0 || add > 2) return;
-          part = part.slice(add + (isWord(part[add + 1], 'COLUMN') ? 2 : 1));
-          if (isWord(part[0], 'IF')) part = part.slice(3);
-          if (part.length > 1 && !readConstraint(part, table) && part[0].v !== undefined) table.cols.push(readColumn(part, table));
+          if (add >= 0 && add <= 2) {
+            adding = true;
+            part = part.slice(add + (isWord(part[add + 1], 'COLUMN') ? 2 : 1));
+            if (isWord(part[0], 'IF')) part = part.slice(3);
+          // SQL Server: one ADD for several, with commas between them
+          } else if (!adding || ['ALTER', 'DROP', 'MODIFY', 'CHANGE', 'RENAME', 'ENABLE', 'DISABLE', 'OWNER', 'SET'].some(w => isWord(part[0], w))) {
+            adding = false;
+            return;
+          }
+          take(part);
         });
       }
     });
@@ -376,6 +420,8 @@
     if (n && n.length <= 30 && !/^fk|fk$|_fkey|ibfk|foreign|^constraint|^sys_|\$|\d{3,}/i.test(n)) return n;
     const role = fk.cols.length === 1 ? fk.cols[0].replace(/_?(id|no|code|key|num|fk)$/i, '') : '';
     const t = target.name.toLowerCase(), r = role.toLowerCase();
+    // a column with the name of the key it points at says nothing about the relationship
+    if (fk.cols.length === 1 && lower(target.pk).includes(fk.cols[0].toLowerCase())) return 'has';
     return r && !t.includes(r) && !r.startsWith(t.replace(/s$/, '')) ? role : 'has';
   }
 
@@ -411,7 +457,7 @@
 
       const joins = pk.length ? keyFks.length >= 2 && !rest.length && keyFks.length === t.fks.length
         : t.fks.length === 2 && !plain.length;
-      if (joins && !pointedAt.has(t)) {
+      if (joins && !pointedAt.has(t) && !t.fks.some(fk => fk.target === t)) {
         rels.push({ name: t.name, identifying: false,
           ends: t.fks.map(fk => ({ name: fk.target.name, one: false, total: false })), attributes: plain.map(c => attrOf(c)) });
         return;

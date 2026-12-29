@@ -32,6 +32,8 @@
     tool: 'select',
     connectFromId: null,
     drag: null,
+    wire: null,   // a press in the Connect tool, which may turn into a drag to the other shape
+    place: null,  // a press with a shape picked; the shape appears when it is let go
     marquee: null,
     pan: null,
     pinch: null,
@@ -44,9 +46,9 @@
 
   const pointers = new Map();
   let lastTap = { id: null, at: 0 };
-  let statusTimer = null;
+  let statusTimer = null, holdTimer = null;
   let report = null;  // what the last import or Draw couldn't use, shown in the side panel
-  let svg, elemLayer, connLayer, overlayLayer, propsTitle, propsContent, erInput, schemaOutput, titleInput;
+  let svg, elemLayer, connLayer, overlayLayer, propsTitle, propsContent, erInput, schemaOutput, titleInput, startBox;
 
   function init() {
     svg = document.getElementById('canvas');
@@ -58,11 +60,13 @@
     titleInput = document.getElementById('doc-title');
     erInput = document.getElementById('er-input');
     schemaOutput = document.getElementById('schema-output');
+    startBox = document.getElementById('start');
 
     setupToolbar();
     setupMenus();
     setupCanvasEvents();
     setupKeyboard();
+    setupClipboard();
     setupResizeHandle();
     setupTextToggle();
     setupTabs();
@@ -150,11 +154,16 @@
       e.target.value = '';
       if (file) readText(file, text => { box.value = text; say.textContent = ''; }, msg => { say.textContent = msg; });
     });
-    const wrap = document.getElementById('canvas-wrap');
-    wrap.addEventListener('dragover', e => { if ([...e.dataTransfer.types].includes('Files')) e.preventDefault(); });
-    wrap.addEventListener('drop', e => {
+    document.getElementById('start-example').addEventListener('click', () => document.querySelector('.example-btn[data-sample="university"]').click());
+    document.getElementById('start-import').addEventListener('click', () => dlg.showModal());
+    // The whole page takes files: one dropped beside the canvas would otherwise replace the page.
+    document.addEventListener('dragover', e => { if ([...e.dataTransfer.types].includes('Files')) e.preventDefault(); });
+    document.addEventListener('drop', e => {
       const file = e.dataTransfer.files[0];
-      if (file) { e.preventDefault(); openAny(file); }
+      if (!file) return;
+      e.preventDefault();
+      if (dlg.open) readText(file, text => { box.value = text; say.textContent = ''; }, msg => { say.textContent = msg; });
+      else openAny(file);
     });
   }
 
@@ -193,7 +202,11 @@
     document.getElementById('redo-btn').addEventListener('click', redo);
     document.getElementById('delete-btn').addEventListener('click', deleteSelected);
     document.getElementById('layout-btn').addEventListener('click', autoLayout);
-    document.getElementById('render-btn').addEventListener('click', () => parseAndRender());
+    document.getElementById('render-btn').addEventListener('click', () => {
+      // drawing it again would only undo the way things were placed
+      if (state.elements.length && (erInput.value === shownText || erInput.value === writtenText)) setStatus('The diagram already shows this text.');
+      else parseAndRender();
+    });
     document.getElementById('export-png-btn').addEventListener('click', exportPNG);
     document.getElementById('export-svg-btn').addEventListener('click', exportSVG);
     document.getElementById('export-sql-btn').addEventListener('click', exportSQL);
@@ -255,12 +268,17 @@
   }
 
   function closeMenus() {
-    document.querySelectorAll('.tmenu[open]').forEach(m => { m.open = false; });
+    document.querySelectorAll('.tmenu[open]').forEach(m => {
+      if (m.contains(document.activeElement)) m.querySelector('summary').focus();
+      m.open = false;
+    });
   }
 
   function setTool(tool) {
     state.tool = tool;
     state.connectFromId = null;
+    state.wire = null;
+    state.place = null;
     document.querySelectorAll('.tbtn[data-tool]').forEach(b => {
       const on = b.dataset.tool === tool;
       b.classList.toggle('active', on);
@@ -311,6 +329,9 @@
     svg.addEventListener('pointercancel', onPointerUp);
     svg.addEventListener('wheel', onCanvasWheel, { passive: false });
     svg.addEventListener('contextmenu', e => e.preventDefault());
+    // onPointerDown decides where the focus goes; without this the browser takes it back to
+    // the canvas a moment later, and a name typed after a double-click ran shortcuts instead
+    svg.addEventListener('mousedown', e => e.preventDefault());
   }
 
   function screenToSVG(cx, cy) {
@@ -328,7 +349,10 @@
 
     if (pointers.size === 2) {
       // second finger: whatever the first one started becomes a pinch
+      clearTimeout(holdTimer);
       if (state.drag) { state.drag = null; saveState(); }
+      if (state.wire && state.wire.fresh) { state.connectFromId = null; render(); }
+      state.wire = state.place = null;
       if (state.marquee) { state.marquee = null; drawMarquee(); }
       state.pan = null;
       const [a, b] = [...pointers.values()];
@@ -340,31 +364,37 @@
     const svgPt = screenToSVG(e.clientX, e.clientY);
     const elemG = e.target.closest('.er-element');
     const connG = e.target.closest('.er-connection');
+    const placing = state.tool !== 'select' && state.tool !== 'connect';
 
     if (e.button === 0) {
       if (elemG) {
         const id = parseInt(elemG.dataset.id);
         if (state.tool === 'connect') {
-          handleConnectClick(id);
+          state.wire = { fresh: state.connectFromId === null, x: e.clientX, y: e.clientY };
+          if (state.wire.fresh) handleConnectClick(id);
         } else if (e.shiftKey) {
           toggleSelected(id);
         } else {
-          const now = Date.now();
-          const again = lastTap.id === id && now - lastTap.at < 400;
-          lastTap = { id, at: now };
           // pressing one of several selected keeps the group so they drag together;
           // if it turns out to be just a click, pointerup narrows down to that one
-          const inGroup = isSelected(id) && state.selectedIds.length > 1;
+          const before = state.selectedIds;
+          const inGroup = isSelected(id) && before.length > 1;
           if (!inGroup) selectElement(id);
           state.drag = {
-            startX: svgPt.x, startY: svgPt.y, moved: false, clickOnly: inGroup ? id : null,
+            startX: svgPt.x, startY: svgPt.y, downX: e.clientX, downY: e.clientY, lead: id, going: false, moved: false, clickOnly: inGroup ? id : null,
             items: state.selectedIds.map(i => { const el = getElement(i); return { id: i, origX: el.x, origY: el.y }; })
           };
-          if (again) focusNameField();
+          // fingers have no Shift key: holding one still adds to the selection or takes away from it
+          if (e.pointerType === 'touch') {
+            holdTimer = setTimeout(() => {
+              state.drag = null;
+              setSelection(before.includes(id) ? before.filter(i => i !== id) : before.concat(id));
+            }, 500);
+          }
         }
         return;
       }
-      if (connG) {
+      if (connG && !placing) {
         selectConnection(parseInt(connG.dataset.connId));
         return;
       }
@@ -375,8 +405,7 @@
         startPan(e);
         deselectAll();
       } else {
-        placeElement(state.tool, svgPt.x, svgPt.y);
-        setTool('select');
+        state.place = true;
       }
     } else if (e.button === 1 || e.button === 2) {
       startPan(e);
@@ -431,7 +460,19 @@
     renderConnections();
   }
 
+  // A dashed line from the first pick to the pointer, until the second one is made.
+  function drawWire(pt) {
+    let l = overlayLayer.querySelector('.wire');
+    const from = pt && getElement(state.connectFromId);
+    if (!from) { if (l) l.remove(); return; }
+    if (!l) l = createSVG('line', { class: 'wire' }, overlayLayer);
+    const a = insideShape(from, pt.x, pt.y) ? pt : getEdgePt(from, pt.x, pt.y);
+    l.setAttribute('x1', a.x); l.setAttribute('y1', a.y);
+    l.setAttribute('x2', pt.x); l.setAttribute('y2', pt.y);
+  }
+
   function onPointerMove(e) {
+    if (state.connectFromId !== null && !state.pinch) drawWire(screenToSVG(e.clientX, e.clientY));
     if (!pointers.has(e.pointerId)) return;
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 
@@ -466,25 +507,50 @@
       return;
     }
     if (state.drag) {
+      const d = state.drag;
+      // a click is allowed to shake a little
+      if (!d.going && Math.hypot(e.clientX - d.downX, e.clientY - d.downY) < (e.pointerType === 'touch' ? 8 : 4)) return;
+      d.going = true;
+      clearTimeout(holdTimer);
       const svgPt = screenToSVG(e.clientX, e.clientY);
-      const dx = svgPt.x - state.drag.startX, dy = svgPt.y - state.drag.startY;
+      const lead = d.items.find(it => it.id === d.lead);
+      // The one under the pointer goes to the next 10 and the rest move by as much, so what was
+      // lined up stays lined up. Straight down stays straight down, also off the 10s.
+      const step = (from, by) => (Math.abs(by) < 5 ? 0 : Math.round((from + by) / 10) * 10 - from);
+      const dx = step(lead.origX, svgPt.x - d.startX), dy = step(lead.origY, svgPt.y - d.startY);
       const moved = [];
-      state.drag.items.forEach(it => {
+      d.items.forEach(it => {
         const el = getElement(it.id);
         if (!el) return;
-        const nx = Math.round((it.origX + dx) / 10) * 10;
-        const ny = Math.round((it.origY + dy) / 10) * 10;
+        const nx = it.origX + dx, ny = it.origY + dy;
         if (nx !== el.x || ny !== el.y) { el.x = nx; el.y = ny; moved.push(el); }
       });
-      if (moved.length) { state.drag.moved = true; renderMoved(moved); }
+      if (moved.length) { d.moved = true; renderMoved(moved); }
     }
   }
 
   function onPointerUp(e) {
     pointers.delete(e.pointerId);
+    clearTimeout(holdTimer);
     if (state.pinch) {
       if (pointers.size < 2) state.pinch = null;
       return;
+    }
+    const cancelled = e.type === 'pointercancel';
+    if (state.wire) {
+      const w = state.wire;
+      state.wire = null;
+      // the second click, or the end of a drag from one shape to the other
+      const over = document.elementFromPoint(e.clientX, e.clientY);
+      const g = over && over.closest('#canvas .er-element');
+      const id = g ? parseInt(g.dataset.id) : null;
+      const dragged = Math.hypot(e.clientX - w.x, e.clientY - w.y) > 8;
+      if (!cancelled && id !== null && (id !== state.connectFromId || (!w.fresh && !dragged))) handleConnectClick(id);
+    }
+    if (state.place) {
+      const pt = screenToSVG(e.clientX, e.clientY);
+      if (!cancelled) { placeElement(state.tool, pt.x, pt.y); setTool('select'); }
+      state.place = null;
     }
     if (state.drag) {
       const d = state.drag;
@@ -492,6 +558,13 @@
       // a click on one element of a group, with no drag, means "just this one"
       if (!d.moved && d.clickOnly !== null) selectElement(d.clickOnly);
       else saveState();  // a plain click leaves the snapshot alone, so no undo step
+      // two clicks in a row rename; a press that turned into a drag is not a click
+      const now = Date.now(), el = getElement(d.lead);
+      if (d.going) lastTap = { id: null, at: 0 };
+      else if (lastTap.id === d.lead && now - lastTap.at < 450) {
+        lastTap = { id: null, at: 0 };
+        focusNameField(attrAt(el, d.startY));
+      } else lastTap = { id: d.lead, at: now };
     }
     if (state.marquee) finishMarquee();
     state.pan = null;
@@ -557,7 +630,14 @@
   }
 
   function diagramBounds() {
-    return boundsOf(state.elements);
+    const b = boundsOf(state.elements);
+    // a label can stick out past the shapes its line runs between
+    connLayer.querySelectorAll('text').forEach(t => {
+      const r = t.getBBox();
+      b.minX = Math.min(b.minX, r.x); b.maxX = Math.max(b.maxX, r.x + r.width);
+      b.minY = Math.min(b.minY, r.y); b.maxY = Math.max(b.maxY, r.y + r.height);
+    });
+    return b;
   }
 
   function boundsOf(elements) {
@@ -636,35 +716,43 @@
   }
 
   // ==================== KEYBOARD ====================
+  // Fields that hold text have their own undo, copy and paste. A tick box doesn't.
+  function isTextField(t) {
+    return t.tagName === 'TEXTAREA' || (t.tagName === 'INPUT' && t.type !== 'checkbox' && t.type !== 'file') || t.isContentEditable;
+  }
+
   function setupKeyboard() {
     document.addEventListener('keydown', e => {
       const t = e.target;
-      const typing = t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA' || t.isContentEditable;
+      const writing = isTextField(t), typing = writing || t.tagName === 'SELECT';
       const mod = e.ctrlKey || e.metaKey;
       const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
       if (document.querySelector('dialog[open]')) return;  // dialogs close themselves on Escape; nothing else should fire
 
       if (mod && !e.altKey && (key === 'z' || key === 'y')) {
-        if (typing) return;  // leave text fields their own undo
+        if (writing) return;  // leave text fields their own undo
         e.preventDefault();
         if (key === 'y' || e.shiftKey) redo(); else undo();
         return;
       }
-      if (mod && !e.altKey && !typing && (key === 'a' || key === 'd')) {
+      if (mod && !e.altKey && !writing && (key === 'a' || key === 'd')) {
         e.preventDefault();
         if (key === 'a') setSelection(state.elements.map(el => el.id));
         else duplicateSelected();
         return;
       }
       if (key === 'Escape') {
+        const menuOpen = document.querySelector('.tmenu[open]');
         closeMenus();
+        if (menuOpen) return;
         if (!typing) { deselectAll(); setTool('select'); }
+        else if (propsContent.contains(t) || t === titleInput) svg.focus();
         return;
       }
       // Cmd+C / Ctrl+V used to switch tools; only bare keys are shortcuts now
       if (typing || mod || e.altKey) return;
       // Space and Enter belong to whatever button has focus
-      const onControl = t.tagName === 'BUTTON' || t.tagName === 'SUMMARY' || t.getAttribute('role') === 'button';
+      const onControl = t.tagName === 'BUTTON' || t.tagName === 'SUMMARY' || t.tagName === 'INPUT' || t.getAttribute('role') === 'button';
       if (onControl && (key === ' ' || key === 'Enter')) return;
 
       const tools = { v: 'select', c: 'connect', e: 'entity', w: 'weak-entity', r: 'relationship', i: 'identifying-rel' };
@@ -705,11 +793,11 @@
   function enterOnCanvas() {
     if (state.tool === 'connect') {
       if (state.selectedId !== null) handleConnectClick(state.selectedId);
-      else setStatus('Pick an element with ] first');
+      else setStatus('Pick a shape with ] first');
     } else if (state.tool !== 'select') {
       const v = state.viewBox;
-      const at = { x: v.x + v.w / 2 - 80, y: v.y + v.h / 2 - 40 };
-      const busy = () => state.elements.some(el => Math.abs(el.x - at.x) < 40 && Math.abs(el.y - at.y) < 40);
+      const at = { x: v.x + v.w / 2, y: v.y + v.h / 2 };
+      const busy = () => state.elements.map(getElementCenter).some(c => Math.abs(c.x - at.x) < 40 && Math.abs(c.y - at.y) < 40);
       while (busy()) { at.x += 40; at.y += 40; }
       placeElement(state.tool, at.x, at.y);
       setTool('select');
@@ -725,7 +813,7 @@
     const i = state.elements.findIndex(e => e.id === cur);
     const next = state.elements[(i + dir + state.elements.length) % state.elements.length];
     selectElement(next.id);
-    setStatus(next.name + ' selected');
+    setStatus(nameOf(next) + ' selected');
   }
 
   // ==================== ELEMENTS ====================
@@ -733,6 +821,8 @@
   function getConnection(id) { return state.connections.find(c => c.id === id); }
 
   const newAttr = ERNotation.newAttr;
+
+  function nameOf(el) { return el.name.trim() || 'Unnamed'; }
 
   function freshName(type) {
     const base = isEntity({ type }) ? 'Entity' : 'Rel';
@@ -742,14 +832,14 @@
     return name;
   }
 
+  // The middle of the new shape goes where the click was.
   function placeElement(type, x, y) {
-    const el = {
-      id: state.nextId++, type, x: Math.round(x / 10) * 10, y: Math.round(y / 10) * 10,
-      name: freshName(type),
-      attributes: []
-    };
+    const el = { id: state.nextId++, type, x: 0, y: 0, name: freshName(type), attributes: [] };
     if (type === 'entity') el.attributes.push(newAttr('id', true));
     if (type === 'weak-entity') el.attributes.push({ ...newAttr('no'), discriminator: true });
+    const c = getElementCenter(el);
+    el.x = Math.round((x - c.x) / 10) * 10;
+    el.y = Math.round((y - c.y) / 10) * 10;
     state.elements.push(el);
     selectElement(el.id);
     render(); saveState();
@@ -765,6 +855,7 @@
       state.connections = state.connections.filter(c => c.id !== state.selectedConnId);
       state.selectedConnId = null;
     } else {
+      setStatus('Nothing is selected. Click a shape or a line first.');
       return;
     }
     showDefaultProps(); render(); saveState();
@@ -809,29 +900,90 @@
     if (had) { showDefaultProps(); render(); }
   }
 
-  function focusNameField() {
-    const inp = document.getElementById('prop-name');
+  // The name of the selected element, or of one of its attributes.
+  function focusNameField(attr) {
+    const inp = attr >= 0 ? propsContent.querySelector(`.attr-name-input[data-idx="${attr}"]`) : document.getElementById('prop-name');
     if (inp) { inp.focus(); inp.select(); }
   }
 
-  function duplicateSelected() {
-    if (!state.selectedIds.length) return;
-    const newId = {};
-    const copies = state.selectedIds.map(id => {
-      const copy = JSON.parse(JSON.stringify(getElement(id)));
+  // Which attribute of an element is drawn at height y, or -1.
+  function attrAt(el, y) {
+    const i = Math.floor(isEntity(el) ? (y - el.y - HEADER_HEIGHT) / ATTR_HEIGHT : (y - el.y - DIAMOND_H - 3) / 20);
+    return el.attributes[i] ? i : -1;
+  }
+
+  // ==================== COPIES ====================
+  // Adds copies of some elements and of the lines between them, and selects them.
+  function addCopies(elements, connections, dx, dy) {
+    const newId = new Map();
+    const copies = elements.map(el => {
+      const copy = JSON.parse(JSON.stringify(el));
       copy.id = state.nextId++;
-      copy.x += 40; copy.y += 40;
-      newId[id] = copy.id;
+      copy.x += dx; copy.y += dy;
+      newId.set(el.id, copy.id);
       return copy;
     });
+    const lines = connections.filter(c => newId.has(c.fromId) && newId.has(c.toId))
+      .map(c => ({ ...c, id: state.nextId++, fromId: newId.get(c.fromId), toId: newId.get(c.toId) }));
     state.elements.push(...copies);
-    // a line between two copied elements comes along too
-    state.connections.filter(c => newId[c.fromId] && newId[c.toId]).forEach(c => {
-      state.connections.push({ ...c, id: state.nextId++, fromId: newId[c.fromId], toId: newId[c.toId] });
-    });
+    state.connections.push(...lines);
     setSelection(copies.map(c => c.id));
     saveState();
-    setStatus(copies.length === 1 ? 'Duplicated ' + copies[0].name : 'Duplicated ' + copies.length + ' elements');
+  }
+
+  const several = els => (els.length === 1 ? nameOf(els[0]) : els.length + ' elements');
+
+  function duplicateSelected() {
+    if (!state.selectedIds.length) return;
+    const els = state.selectedIds.map(getElement);
+    addCopies(els, state.connections, 40, 40);
+    setStatus('Duplicated ' + several(els));
+  }
+
+  // Copy, cut and paste go through the real clipboard, so they work from one tab to another.
+  // Other programs get the notation of what was copied.
+  const CLIP_TYPE = 'application/x-er-diagram';
+  let pasted = { data: '', times: 0 };
+
+  function setupClipboard() {
+    const ours = () => !isTextField(document.activeElement) && !document.querySelector('dialog[open]') && !String(window.getSelection());
+    const copy = cut => e => {
+      if (!ours() || !state.selectedIds.length) return;
+      e.preventDefault();
+      const els = state.selectedIds.map(getElement), ids = new Set(state.selectedIds);
+      const data = JSON.stringify({ elements: els, connections: state.connections.filter(c => ids.has(c.fromId) && ids.has(c.toId)) });
+      e.clipboardData.setData(CLIP_TYPE, data);
+      e.clipboardData.setData('text/plain', ERNotation.write(describe(els)));
+      // what was cut goes back to where it was, a copy goes beside it
+      pasted = { data, times: cut ? -1 : 0 };
+      if (cut) deleteSelected();
+      setStatus((cut ? 'Cut ' : 'Copied ') + several(els));
+    };
+    document.addEventListener('copy', copy(false));
+    document.addEventListener('cut', copy(true));
+    document.addEventListener('paste', e => {
+      if (!ours()) return;
+      const data = e.clipboardData.getData(CLIP_TYPE), text = e.clipboardData.getData('text/plain');
+      let d = null;
+      try { d = data && cleanDoc(JSON.parse(data)); } catch (err) {}
+      if (d && d.elements.length) {
+        e.preventDefault();
+        if (pasted.data !== data) pasted = { data, times: 0 };
+        let dx = ++pasted.times * 40, dy = dx;
+        // copied from somewhere that isn't in view: put it in the middle
+        const b = boundsOf(d.elements), v = state.viewBox;
+        if (b.minX + dx > v.x + v.w || b.maxX + dx < v.x || b.minY + dy > v.y + v.h || b.maxY + dy < v.y) {
+          dx = Math.round((v.x + v.w / 2 - (b.minX + b.maxX) / 2) / 10) * 10;
+          dy = Math.round((v.y + v.h / 2 - (b.minY + b.maxY) / 2) / 10) * 10;
+        }
+        addCopies(d.elements, d.connections, dx, dy);
+        setStatus('Pasted ' + several(d.elements));
+      } else if (HAS_TABLES.test(text)) {
+        e.preventDefault();
+        document.getElementById('import-sql').value = text;
+        document.getElementById('import').showModal();
+      }
+    });
   }
 
   // Align and distribute use the painted boxes, so a weak entity's outer border counts.
@@ -872,13 +1024,16 @@
   function handleConnectClick(id) {
     if (state.connectFromId === null) {
       state.connectFromId = id; render();
-      setStatus('Now click the second element');
+      setStatus('Now pick the second shape');
     } else if (state.connectFromId !== id) {
       const conn = { id: state.nextId++, fromId: state.connectFromId, toId: id,
         arrowFrom: false, arrowTo: false, isDouble: false, label: '', dashed: false };
       state.connections.push(conn);
       state.connectFromId = null;
       selectConnection(conn.id); saveState();
+      setStatus('Joined ' + nameOf(getElement(conn.fromId)) + ' and ' + nameOf(getElement(id)));
+    } else {
+      setStatus(isEntity(getElement(id)) ? 'That is the same shape. To relate an entity to itself, join it to a relationship twice.' : 'That is the same shape. Click a different one.');
     }
   }
 
@@ -887,6 +1042,8 @@
     while (elemLayer.firstChild) elemLayer.removeChild(elemLayer.firstChild);
     renderConnections();
     state.elements.forEach(el => elemLayer.appendChild(renderElement(el)));
+    if (state.connectFromId === null) drawWire(null);
+    startBox.hidden = state.elements.length > 0;
   }
 
   function renderConnections() {
@@ -1055,28 +1212,33 @@
 
   // The diagram as the plain description that notation.js and sql.js work with.
   // Two entities with the same name get told apart, or their lines would mix.
-  function describe() {
-    const used = new Set(), nameOf = new Map();
-    const entities = state.elements.filter(isEntity).map(el => {
-      const base = el.name.trim() || 'Unnamed';
+  function describe(some) {
+    const els = some || state.elements;
+    const used = new Set(), names = new Map();
+    const entities = els.filter(isEntity).map(el => {
+      const base = nameOf(el);
       let name = base;
       for (let i = 2; used.has(name); i++) name = base + ' ' + i;
       used.add(name);
-      nameOf.set(el.id, name);
+      names.set(el.id, name);
       return { name, weak: el.type === 'weak-entity', attributes: el.attributes };
     });
-    const rels = state.elements.filter(el => !isEntity(el)).map(rel => ({
-      name: rel.name.trim() || 'Unnamed', identifying: rel.type === 'identifying-rel', attributes: rel.attributes,
-      ends: linesOf(rel).filter(c => nameOf.has(otherEnd(c, rel).id)).map(c => ({
-        name: nameOf.get(otherEnd(c, rel).id), one: c.fromId === rel.id ? c.arrowTo : c.arrowFrom, total: c.isDouble
+    const rels = els.filter(el => !isEntity(el)).map(rel => ({
+      name: nameOf(rel), identifying: rel.type === 'identifying-rel', attributes: rel.attributes,
+      ends: linesOf(rel).filter(c => names.has(otherEnd(c, rel).id)).map(c => ({
+        name: names.get(otherEnd(c, rel).id), one: c.fromId === rel.id ? c.arrowTo : c.arrowFrom, total: c.isDouble, role: c.label.trim()
       }))
     }));
-    return { entities, rels };
+    const loose = state.connections.filter(c => names.has(c.fromId) && names.has(c.toId)).map(c => [names.get(c.fromId), names.get(c.toId)]);
+    return { entities, rels, loose };
   }
 
   // The other way round: elements and lines, arranged, from a description.
-  function drawDescription(d, title) {
+  // With `keep`, shapes that were there already stay where they are.
+  function drawDescription(d, title, keep) {
     let nextId = 1;
+    const kindAndName = el => (isEntity(el) ? 'E ' : 'R ') + el.name.trim();
+    const was = new Map(keep ? state.elements.map(el => [kindAndName(el), el]) : []);
     const byName = new Map();
     const elements = d.entities.map(e => {
       const el = { id: nextId++, type: e.weak ? 'weak-entity' : 'entity', x: 0, y: 0, name: e.name, attributes: e.attributes };
@@ -1091,11 +1253,14 @@
       r.ends.forEach((en, i) => {
         const ent = byName.get(en.name);
         connections.push({ id: nextId++, fromId: i ? rel.id : ent.id, toId: i ? ent.id : rel.id,
-          arrowFrom: !i && en.one, arrowTo: !!i && en.one, isDouble: en.total, label: '', dashed: false });
+          arrowFrom: !i && en.one, arrowTo: !!i && en.one, isDouble: en.total, label: en.role || '', dashed: false });
       });
     });
     applyDoc(cleanDoc({ elements, connections, nextId, title: title === undefined ? state.title : title }));
-    arrangeElements();
+    const spots = new Set(state.elements.map(kindAndName));
+    if (keep && spots.size === state.elements.length && [...spots].every(k => was.has(k))) {
+      state.elements.forEach(el => { const o = was.get(kindAndName(el)); el.x = o.x; el.y = o.y; });
+    } else arrangeElements();
     clearSelection();
     showTitle();
     render();
@@ -1125,12 +1290,14 @@
     setStatus('Arranged ' + state.elements.length + ' elements. Undo puts them back.');
   }
 
+  const HAS_TABLES = /\bcreate\s+(\w+\s+){0,3}table\b/i;
+
   const count = (n, one, many) => n + ' ' + (n === 1 ? one : many || one + 's');
 
   function parseAndRender(title) {
     const text = erInput.value;
     if (!text.trim()) { setStatus('Type or paste some ER notation first.', true); return; }
-    if (/\bcreate\s+(\w+\s+)?table\b/i.test(text)) {
+    if (HAS_TABLES.test(text)) {
       const problem = importSQL(text);
       if (problem) setStatus(problem, true);
       return;
@@ -1144,12 +1311,13 @@
     // Lines that weren't used stay in the box to be fixed; otherwise what was typed is
     // now what the diagram says, comments and all.
     shownText = d.problems.length ? null : text;
-    drawDescription(d, title);
+    const hadSome = state.elements.length > 0;
+    drawDescription(d, title, title === undefined);
     writtenText = ERNotation.write(describe());
     saveState();
     const summary = `Drew ${count(d.entities.length, 'entity', 'entities')} and ${count(d.rels.length, 'relationship')}.`;
     if (d.problems.length) setStatus(`${summary} ${count(d.problems.length, 'line')} skipped, listed on the right.`, true);
-    else setStatus(summary + ' Undo brings back the old diagram.');
+    else setStatus(summary + (hadSome ? ' Undo brings back the old diagram.' : ''));
   }
 
   // Returns what went wrong, or nothing.
@@ -1160,9 +1328,10 @@
     const lines = d.problems.concat(d.notes);
     report = lines.length ? { head: 'From the import', lines } : null;
     shownText = erInput.value;  // whatever was in the text box described the old diagram
+    const hadSome = state.elements.length > 0;
     drawDescription(d, '');
     saveState();
-    setStatus(`Read ${count(d.tableCount, 'table')}: ${count(d.entities.length, 'entity', 'entities')} and ${count(d.rels.length, 'relationship')}. Undo brings back the old diagram.`);
+    setStatus(`Read ${count(d.tableCount, 'table')}: ${count(d.entities.length, 'entity', 'entities')} and ${count(d.rels.length, 'relationship')}.` + (hadSome ? ' Undo brings back the old diagram.' : ''));
     return '';
   }
 
@@ -1176,26 +1345,26 @@
     state.elements.forEach(el => {
       const attrs = el.attributes || [];
       const lines = linesOf(el);
-      if (el.type === 'entity' && !attrs.some(a => a.pk)) flag(el, el.name + ' has no primary key');
+      if (el.type === 'entity' && !attrs.some(a => a.pk)) flag(el, nameOf(el) + ' has no primary key');
       if (el.type === 'weak-entity') {
-        if (!attrs.some(a => a.discriminator)) flag(el, el.name + ' has no discriminator');
-        if (!lines.some(c => otherEnd(c, el).type === 'identifying-rel')) flag(el, el.name + ' has no identifying relationship');
+        if (!attrs.some(a => a.discriminator)) flag(el, nameOf(el) + ' has no discriminator');
+        if (!lines.some(c => otherEnd(c, el).type === 'identifying-rel')) flag(el, nameOf(el) + ' has no identifying relationship');
       }
       if (isEntity(el)) {
-        if (state.elements.length > 1 && !lines.length) flag(el, el.name + " isn't connected to anything");
-        const key = ERSql.snake(el.name);
-        if (seen.has(key)) flag(el, seen.get(key) + ' and ' + el.name + ' would be the same table');
-        else seen.set(key, el.name);
+        if (state.elements.length > 1 && !lines.length) flag(el, nameOf(el) + " isn't connected to anything");
+        const key = ERSql.snake(nameOf(el));
+        if (seen.has(key)) flag(el, seen.get(key) + ' and ' + nameOf(el) + ' would be the same table');
+        else seen.set(key, nameOf(el));
       } else {
         const ends = lines.map(c => otherEnd(c, el)).filter(isEntity);
-        if (ends.length < 2) flag(el, el.name + (ends.length ? ' joins only one entity' : ' joins nothing'));
-        else if (el.type === 'identifying-rel' && !ends.some(e => e.type === 'weak-entity')) flag(el, el.name + ' is identifying but has no weak entity');
+        if (ends.length < 2) flag(el, nameOf(el) + (ends.length ? ' joins only one entity' : ' joins nothing'));
+        else if (el.type === 'identifying-rel' && !ends.some(e => e.type === 'weak-entity')) flag(el, nameOf(el) + ' is identifying but has no weak entity');
       }
     });
     state.connections.forEach(c => {
       const a = getElement(c.fromId), b = getElement(c.toId);
-      if (isEntity(a) && isEntity(b)) out.push({ conn: c.id, text: a.name + ' and ' + b.name + ' are joined with no relationship between them' });
-      else if (!isEntity(a) && !isEntity(b)) out.push({ conn: c.id, text: a.name + ' and ' + b.name + ' are both relationships' });
+      if (isEntity(a) && isEntity(b)) out.push({ conn: c.id, text: nameOf(a) + ' and ' + nameOf(b) + ' are joined with no relationship between them' });
+      else if (!isEntity(a) && !isEntity(b)) out.push({ conn: c.id, text: nameOf(a) + ' and ' + nameOf(b) + ' are both relationships' });
     });
     return out;
   }
@@ -1226,8 +1395,19 @@
     ['<path class="ink" d="M2 11.5h40M2 16.5h40"/>', 'Every one takes part']
   ];
 
+  // The panel is written afresh after most changes. Whoever works in it with the keyboard
+  // stays on the same control, or goes to the canvas if that is gone.
+  function writePanel(html) {
+    const a = document.activeElement;
+    const inside = propsContent.contains(a);
+    const where = !inside ? '' : a.id ? '#' + a.id
+      : a.dataset.idx !== undefined ? `.${a.classList[0]}[data-idx="${a.dataset.idx}"]${a.dataset.flag ? `[data-flag="${a.dataset.flag}"]` : ''}` : '';
+    propsContent.innerHTML = html;
+    if (inside) ((where && propsContent.querySelector(where)) || svg).focus({ preventScroll: true });
+  }
+
   function showDefaultProps() {
-    propsTitle.textContent = state.elements.length ? 'Checks' : 'Start here';
+    propsTitle.textContent = state.elements.length ? 'Checks' : 'Key';
     let html = '';
     if (report) {
       html += `<h4>${esc(report.head)}</h4><ul class="notes">${report.lines.slice(0, 30).map(l => `<li>${esc(l)}</li>`).join('')}</ul>` +
@@ -1240,20 +1420,17 @@
       html += problems.length ? `<ul class="checks">${shown.map((p, i) => `<li><button data-i="${i}">${esc(p.text)}</button></li>`).join('')}</ul>`
         : '<p>Nothing to fix.</p>';
       if (problems.length > shown.length) html += `<p>and ${problems.length - shown.length} more</p>`;
-      propsContent.innerHTML = html + keyHtml();
+      writePanel(html + '<h4>Key</h4>' + keyHtml());
       propsContent.querySelectorAll('.checks button').forEach(b => { b.onclick = () => goTo(shown[+b.dataset.i]); });
       return;
     }
-    propsContent.innerHTML = html + `<p>Pick a shape from the toolbar and click the canvas to place it, or
-      <button class="link" id="start-example">open an example</button> or
-      <button class="link" id="start-import">import CREATE TABLE statements</button>.</p>` + keyHtml();
-    document.getElementById('start-example').onclick = () => document.querySelector('.example-btn[data-sample="university"]').click();
-    document.getElementById('start-import').onclick = () => document.getElementById('import-btn').click();
+    writePanel(html + keyHtml());
   }
 
   function keyHtml() {
-    return '<h4>Key</h4><ul class="key">' + KEY.map(([art, text]) =>
-      `<li><svg class="er-svg" viewBox="0 0 44 28" width="44" height="28" aria-hidden="true">${art}</svg>${text}</li>`).join('') + '</ul>';
+    return '<ul class="key">' + KEY.map(([art, text]) =>
+      `<li><svg class="er-svg" viewBox="0 0 44 28" width="44" height="28" aria-hidden="true">${art}</svg>${text}</li>`).join('') + '</ul>' +
+      (window.matchMedia('(pointer: coarse)').matches ? '<p class="key-touch">Two fingers zoom. Hold a shape to select more than one.</p>' : '');
   }
 
   const TYPE_NAMES = { entity: 'Entity', 'weak-entity': 'Weak entity', relationship: 'Relationship', 'identifying-rel': 'Identifying relationship' };
@@ -1265,13 +1442,13 @@
       <select id="prop-type">
         ${TYPES.map(t => `<option value="${t}" ${el.type === t ? 'selected' : ''}>${TYPE_NAMES[t]}</option>`).join('')}
       </select></div>`;
-    html += `<div class="prop-group"><label for="prop-name">Name</label><input type="text" id="prop-name" value="${esc(el.name)}"></div>`;
+    html += `<div class="prop-group"><label for="prop-name">Name</label><input type="text" id="prop-name" maxlength="80" value="${esc(el.name)}"></div>`;
     html += `<div class="prop-group"><h4>Attributes</h4><ul class="attr-list" id="attr-list">`;
     (el.attributes || []).forEach((attr, i) => {
       // a type typed in the text format (e.g. VARCHAR(40)) gets its own option
       // instead of the dropdown claiming it's "Auto"
       const types = attr.dataType && !SQL_TYPES.includes(attr.dataType) ? SQL_TYPES.concat(attr.dataType) : SQL_TYPES;
-      html += `<li class="attr-item"><input type="text" value="${esc(attr.name)}" class="attr-name-input" data-idx="${i}" aria-label="Attribute ${i + 1} name">
+      html += `<li class="attr-item"><input type="text" value="${esc(attr.name)}" class="attr-name-input" data-idx="${i}" maxlength="80" aria-label="Attribute ${i + 1} name">
         <select class="attr-type-select" data-idx="${i}" aria-label="Attribute ${i + 1} SQL type">
           <option value="" ${!attr.dataType ? 'selected' : ''}>Auto</option>
           ${types.map(t => `<option value="${esc(t)}" ${attr.dataType === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}
@@ -1285,19 +1462,19 @@
       }
       html += `</div><button class="attr-remove" data-idx="${i}" aria-label="Remove attribute ${i + 1}" title="Remove">&times;</button></li>`;
     });
-    html += `</ul><button class="prop-btn" id="add-attr-btn">Add attribute</button></div>`;
+    html += `</ul><button class="prop-btn" id="add-attr-btn" title="Or press Enter in the last one">Add attribute</button></div>`;
     const lines = linesOf(el);
     if (lines.length) {
       html += '<div class="prop-group"><h4>Lines</h4><ul class="line-list">' + lines.map(c => {
         const other = otherEnd(c, el);
         const one = entity ? (c.fromId === el.id ? c.arrowFrom : c.arrowTo) : (c.fromId === el.id ? c.arrowTo : c.arrowFrom);
-        return `<li><button class="link" data-conn="${c.id}">${esc(other.name || 'Unnamed')}</button> ${one ? 'at most one' : 'many'}${c.isDouble ? ', every one takes part' : ''}</li>`;
+        return `<li><button class="link" data-conn="${c.id}">${esc(nameOf(other))}</button> ${one ? 'at most one' : 'many'}${c.isDouble ? ', every one takes part' : ''}</li>`;
       }).join('') + '</ul></div>';
     }
     html += `<div class="prop-group"><button class="prop-btn" id="prop-dup-btn" title="Duplicate (Ctrl/Cmd+D)">Duplicate</button> <button class="prop-btn danger" id="prop-delete-btn">Delete</button></div>`;
-    propsContent.innerHTML = html;
+    writePanel(html);
 
-    document.getElementById('prop-type').onchange = e => { el.type = e.target.value; render(); showElementProps(el); saveState(); };
+    document.getElementById('prop-type').onchange = e => { changeType(el, e.target.value); render(); showElementProps(el); saveState(); };
     document.getElementById('prop-name').oninput = e => { el.name = e.target.value; render(); saveState('name-' + el.id); };
     document.getElementById('prop-name').onkeydown = e => { if (e.key === 'Enter') svg.focus(); };
     propsContent.querySelectorAll('[data-conn]').forEach(b => { b.onclick = () => selectConnection(+b.dataset.conn); });
@@ -1306,6 +1483,7 @@
         const i = parseInt(e.target.dataset.idx);
         if (el.attributes[i]) { el.attributes[i].name = e.target.value; render(); saveState('attr-' + el.id + '-' + i); }
       };
+      inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); document.getElementById('add-attr-btn').click(); } };
     });
     document.querySelectorAll('.attr-type-select').forEach(sel => {
       sel.onchange = e => { const i = parseInt(e.target.dataset.idx); if (el.attributes[i]) { el.attributes[i].dataType = e.target.value; saveState(); } };
@@ -1335,11 +1513,23 @@
     document.getElementById('prop-delete-btn').onclick = deleteSelected;
   }
 
+  // A key of a strong entity is a partial key of a weak one, and a relationship has neither:
+  // left behind, such a mark would show with no button to take it off.
+  function changeType(el, type) {
+    el.type = type;
+    el.attributes.forEach(a => {
+      const key = a.pk || a.discriminator;
+      a.pk = key && type === 'entity';
+      a.discriminator = key && type === 'weak-entity';
+      if (!isEntity(el)) a.multivalued = a.derived = false;
+    });
+  }
+
   function showMultiProps() {
     const n = state.selectedIds.length;
     const few = n < 3 ? 'disabled' : '';
     propsTitle.textContent = n + ' selected';
-    propsContent.innerHTML = `
+    writePanel(`
       <div class="prop-group"><h4>Align</h4>
         <div class="btn-row">
           <button class="prop-btn" data-align="left">Left</button><button class="prop-btn" data-align="center">Center</button><button class="prop-btn" data-align="right">Right</button>
@@ -1355,7 +1545,7 @@
         ${few ? '<p>Needs three or more.</p>' : ''}
       </div>
       <div class="prop-group"><button class="prop-btn" id="multi-dup" title="Duplicate (Ctrl/Cmd+D)">Duplicate</button> <button class="prop-btn danger" id="multi-del">Delete all</button></div>
-      <p><kbd>Shift</kbd>+click adds or removes one.</p>`;
+      <p>${window.matchMedia('(pointer: coarse)').matches ? 'Hold a shape to add or remove it.' : '<kbd>Shift</kbd>+click adds or removes one.'}</p>`);
     propsContent.querySelectorAll('[data-align]').forEach(b => { b.onclick = () => alignSelected(b.dataset.align); });
     propsContent.querySelectorAll('[data-dist]').forEach(b => { b.onclick = () => distributeSelected(b.dataset.dist); });
     document.getElementById('multi-dup').onclick = duplicateSelected;
@@ -1365,7 +1555,7 @@
   function showConnectionProps(conn) {
     const fe = getElement(conn.fromId), te = getElement(conn.toId);
     propsTitle.textContent = 'Line';
-    const name = el => esc(el.name || 'Unnamed');
+    const name = el => esc(nameOf(el));
     let html = '<div class="prop-group">';
     html += `<label class="check"><input type="checkbox" id="ca-from" ${conn.arrowFrom ? 'checked' : ''}> At most one ${name(fe)} (arrow)</label>`;
     html += `<label class="check"><input type="checkbox" id="ca-to" ${conn.arrowTo ? 'checked' : ''}> At most one ${name(te)} (arrow)</label>`;
@@ -1374,7 +1564,7 @@
     const direct = isEntity(fe) && isEntity(te);
     if (direct) html += '<div class="prop-group"><p>Two entities need a relationship between them.</p><button class="prop-btn" id="c-rel">Put one on this line</button></div>';
     html += `<div class="prop-group"><button class="prop-btn" id="c-swap">Swap ends</button> <button class="prop-btn danger" id="c-del">Delete</button></div>`;
-    propsContent.innerHTML = html;
+    writePanel(html);
 
     document.getElementById('ca-from').onchange = e => { conn.arrowFrom = e.target.checked; render(); saveState(); };
     document.getElementById('ca-to').onchange = e => { conn.arrowTo = e.target.checked; render(); saveState(); };
@@ -1541,8 +1731,9 @@
     history.last = snap;
     history.key = null;
     applyDoc(JSON.parse(snap));
+    report = null;  // it was about an import that has just been taken back
     state.connectFromId = null;
-    state.drag = null;
+    state.drag = state.wire = null;
     // keep the selection if the things still exist, re-pointing the props panel at the new copies
     const kept = state.selectedIds.filter(id => getElement(id));
     if (kept.length) setSelection(kept);
@@ -1642,7 +1833,7 @@
         clearSelection();
         showTitle(); render(); showDefaultProps(); centerView(); saveState();
         setStatus('Opened ' + file.name);
-      } else if (/\bcreate\s+(\w+\s+)?table\b/i.test(text)) {
+      } else if (HAS_TABLES.test(text)) {
         const problem = importSQL(text);
         if (problem) setStatus(problem, true);
       } else if (/^\s*(ENTITY|WEAK)\s/im.test(text)) {
@@ -1655,18 +1846,25 @@
   }
 
   // ==================== EXPORT ====================
-  // Mirrors the :root:not([data-theme="light"]) .er-svg rules in style.css.
-  const DARK_INK = {
-    shape: { fill: '#0a0a0a', stroke: '#b0b0b0' },
-    hdr: { fill: '#1f1f1f' },
-    rel: { fill: '#0a0a0a', stroke: '#b0b0b0' },
-    ink: { stroke: '#b0b0b0' },
-    'ink-fill': { fill: '#b0b0b0' },
-    lbl: { fill: '#fafafa' },
-    soft: { fill: '#b0b0b0' },
-    'attr-box': { fill: '#0a0a0a', stroke: '#6a6a6a' }
-  };
-  const DARK_CANVAS = '#0a0a0a';
+  // Mirrors the :root:not([data-theme="light"]) .er-svg rules in style.css. The two dark
+  // looks differ in the paper and the headers, which come from the page as it is.
+  function darkInk() {
+    const css = getComputedStyle(document.documentElement);
+    const paper = css.getPropertyValue('--bg').trim(), head = css.getPropertyValue('--grid-major').trim();
+    return {
+      paper,
+      marks: {
+        shape: { fill: paper, stroke: '#b0b0b0' },
+        hdr: { fill: head },
+        rel: { fill: paper, stroke: '#b0b0b0' },
+        ink: { stroke: '#b0b0b0' },
+        'ink-fill': { fill: '#b0b0b0' },
+        lbl: { fill: '#fafafa' },
+        soft: { fill: '#b0b0b0' },
+        'attr-box': { fill: paper, stroke: '#6a6a6a' }
+      }
+    };
+  }
 
   // Images come out light unless the Export menu box is ticked and dark is showing.
   function exportInDark() {
@@ -1687,7 +1885,7 @@
   }
 
   function drawTitleBlock(parent, right, top, dark) {
-    const ink = dark ? DARK_INK.ink.stroke : INK, soft = dark ? DARK_INK.soft.fill : PAPER.soft.fill;
+    const ink = dark ? dark.marks.ink.stroke : INK, soft = dark ? dark.marks.soft.fill : PAPER.soft.fill;
     const title = state.title || 'Untitled';
     const date = new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
     const w1 = Math.max(150, textWidth(title, 14, 700) + 24), w2 = 110, h = 44, x = right - w1 - w2;
@@ -1711,11 +1909,11 @@
     c.removeAttribute('class'); c.removeAttribute('id'); c.removeAttribute('tabindex'); c.removeAttribute('role'); c.removeAttribute('aria-label');
     ['#grid-bg', 'defs', '#overlay-layer'].forEach(sel => { const n = c.querySelector(sel); if (n) n.remove(); });
     c.querySelectorAll('.selected,.connect-highlight').forEach(e => { e.classList.remove('selected'); e.classList.remove('connect-highlight'); });
-    const dark = exportInDark();
+    const dark = exportInDark() && darkInk();
     if (dark) {
-      Object.keys(DARK_INK).forEach(cls => {
+      Object.keys(dark.marks).forEach(cls => {
         c.querySelectorAll('.' + cls).forEach(node => {
-          Object.entries(DARK_INK[cls]).forEach(([k, v]) => node.setAttribute(k, v));
+          Object.entries(dark.marks[cls]).forEach(([k, v]) => node.setAttribute(k, v));
         });
       });
     }
@@ -1729,7 +1927,7 @@
     c.setAttribute('width', ew * scale); c.setAttribute('height', eh * scale);
     c.setAttribute('font-family', LETTERING);
     if (face) c.insertBefore(createSVG('style', {}), c.firstChild).textContent = face;
-    const bgColor = dark ? DARK_CANVAS : 'white';
+    const bgColor = dark ? dark.paper : 'white';
     const vb = c.getAttribute('viewBox').split(' ');
     const bg = createSVG('rect', { x: vb[0], y: vb[1], width: ew, height: eh, fill: bgColor });
     c.insertBefore(bg, c.firstChild);

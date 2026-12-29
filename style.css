@@ -6,9 +6,9 @@
 [hidden] { display: none !important; }
 
 :root {
-  --bg: #0a0a0a; --panel: #121212; --hover: #1c1c1c; --field: #0a0a0a;
-  --grid: #151515; --grid-major: #222; --line: #262626; --edge: #454545;
-  --ink: #fafafa; --text: #cfcfcf; --soft: #949494;
+  --bg: #181a1b; --panel: #1d2021; --hover: #25292a; --field: #181a1b;
+  --grid: #1e2122; --grid-major: #2a2e30; --line: #363b3d; --edge: #575e61;
+  --ink: #e8e5e1; --text: #cac5be; --soft: #a9a297;
   --pick: #ffffff; --pick-soft: rgba(255, 255, 255, .08); --bad: #f0705f;
   --mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace;
   --sans: "Plex Sans", "Segoe UI", system-ui, sans-serif;
@@ -22,6 +22,14 @@
   --ink: #0a0a0a; --text: #303030; --soft: #636363;
   --pick: #0a0a0a; --pick-soft: rgba(0, 0, 0, .06); --bad: #b32614;
   color-scheme: light;
+}
+/* the third choice of the switch: black instead of gray */
+@media screen {
+  :root[data-shade="black"]:not([data-theme="light"]) {
+    --bg: #0a0a0a; --panel: #121212; --hover: #1c1c1c; --field: #0a0a0a; --grid: #151515;
+    --grid-major: #222; --line: #262626; --edge: #454545; --ink: #fafafa; --text: #cfcfcf;
+    --soft: #949494;
+  }
 }
 
 body { font: 14px/1.5 var(--sans); overflow: hidden; height: 100vh; height: 100dvh; background: var(--bg); color: var(--text); }
@@ -73,6 +81,13 @@ input[type="checkbox"] { accent-color: var(--ink); width: 15px; height: 15px; fl
 .grid-major { stroke: var(--grid-major); }
 .far .grid-line { display: none; }
 
+/* the way in, on an empty canvas; clicks go through it */
+#start { position: absolute; left: 50%; top: calc(50% - 18px); transform: translate(-50%, -50%); width: max-content; max-width: min(92%, 460px); text-align: center; pointer-events: none; }
+#start p { margin-bottom: 4px; }
+#start div { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+#start .prop-btn { pointer-events: auto; }
+#start .prop-btn:not(.main) { background: var(--bg); }
+
 /* the diagram's name, what is in it and the zoom, along the bottom of the canvas */
 #title-block { position: absolute; left: 0; right: 0; bottom: 0; display: flex; align-items: center; gap: 0 20px; min-height: 36px; padding: 0 8px 0 14px; background: var(--bg); border-top: 1px solid var(--line); }
 .tb-title { display: flex; align-items: center; gap: 10px; flex: 0 1 340px; min-width: 0; }
@@ -108,6 +123,7 @@ input[type="checkbox"] { accent-color: var(--ink); width: 15px; height: 15px; fl
 .key li { display: flex; align-items: center; gap: 12px; padding: 3px 0; color: var(--soft); line-height: 1.35; }
 .key svg { flex-shrink: 0; }
 .key text { font: 12px var(--mono); }
+.key-touch { margin-top: 10px; }
 
 .prop-group { margin-bottom: 14px; }
 .prop-group > label:not(.check) { display: block; font-weight: 700; color: var(--ink); margin-bottom: 5px; }
@@ -178,13 +194,18 @@ kbd { font: 12px var(--mono); padding: 0 5px; border: 1px solid var(--line); bor
 /* DIAGRAM */
 .er-element { cursor: move; }
 #canvas .er-element:hover > .shape:first-of-type, #canvas .er-element:hover > .rel:first-of-type { stroke-width: 2.2; }
-#canvas .er-element.selected > .shape:first-of-type, #canvas .er-element.selected > .rel:first-of-type { stroke: var(--pick); stroke-width: 3; }
+@media screen {
+  #canvas .er-element.selected > .shape:first-of-type, #canvas .er-element.selected > .rel:first-of-type { stroke: var(--pick); stroke-width: 3; }
+}
 #canvas .er-element.connect-highlight > .shape:first-of-type, #canvas .er-element.connect-highlight > .rel:first-of-type { stroke: var(--pick); stroke-width: 3; stroke-dasharray: 6 4; }
 .er-connection { cursor: pointer; }
 /* .hit is the wide transparent line that makes connections easy to click */
 #canvas .er-connection:hover line:not(.hit) { stroke-width: 2.4; }
-#canvas .er-connection.selected line:not(.hit) { stroke: var(--pick); stroke-width: 2.4; }
-#canvas .er-connection.selected polygon { fill: var(--pick); }
+@media screen {
+  #canvas .er-connection.selected line:not(.hit) { stroke: var(--pick); stroke-width: 2.4; }
+  #canvas .er-connection.selected polygon { fill: var(--pick); }
+}
+#canvas .wire { stroke: var(--pick); stroke-width: 1.4; stroke-dasharray: 6 4; pointer-events: none; }
 #canvas .marquee { fill: var(--pick-soft); stroke: var(--pick); stroke-width: 1; stroke-dasharray: 4 3; vector-effect: non-scaling-stroke; pointer-events: none; }
 
 /* The shapes carry light colors as attributes, for export; app.js has the same dark set in DARK_INK. */
@@ -192,13 +213,16 @@ kbd { font: 12px var(--mono); padding: 0 5px; border: 1px solid var(--line); bor
 .key .hdr { fill: #ececec; }
 .key .ink { fill: none; stroke: #303030; stroke-width: 1.4; }
 .key .ink-fill, .key .lbl { fill: #1a1a1a; }
-:root:not([data-theme="light"]) .er-svg :is(.shape, .rel) { fill: #0a0a0a; stroke: #b0b0b0; }
-:root:not([data-theme="light"]) .er-svg .hdr { fill: #1f1f1f; }
-:root:not([data-theme="light"]) .er-svg .ink { stroke: #b0b0b0; }
-:root:not([data-theme="light"]) .er-svg .ink-fill { fill: #b0b0b0; }
-:root:not([data-theme="light"]) .er-svg .lbl { fill: #fafafa; }
-:root:not([data-theme="light"]) .er-svg .soft { fill: #b0b0b0; }
-:root:not([data-theme="light"]) .er-svg .attr-box { fill: #0a0a0a; stroke: #6a6a6a; }
+/* On a screen only: paper is white whatever the look. */
+@media screen {
+  :root:not([data-theme="light"]) .er-svg :is(.shape, .rel) { fill: var(--bg); stroke: #b0b0b0; }
+  :root:not([data-theme="light"]) .er-svg .hdr { fill: var(--grid-major); }
+  :root:not([data-theme="light"]) .er-svg .ink { stroke: #b0b0b0; }
+  :root:not([data-theme="light"]) .er-svg .ink-fill { fill: #b0b0b0; }
+  :root:not([data-theme="light"]) .er-svg .lbl { fill: #fafafa; }
+  :root:not([data-theme="light"]) .er-svg .soft { fill: #b0b0b0; }
+  :root:not([data-theme="light"]) .er-svg .attr-box { fill: var(--bg); stroke: #6a6a6a; }
+}
 
 @media (max-width: 1240px) {
   #toolbar { flex-wrap: wrap; }
@@ -216,7 +240,9 @@ kbd { font: 12px var(--mono); padding: 0 5px; border: 1px solid var(--line); bor
   .cmds { order: 2; width: 100%; justify-content: space-between; }
   .cmds .gap, #delete-btn, #help-btn { display: none; }
   .cmd { padding: 10px 7px; min-height: 40px; font-size: 14px; }
-  .tmenu-list { right: auto; left: 50%; transform: translateX(-60%); }
+  .cmds { position: relative; }
+  .tmenu { position: static; }
+  .tmenu-list { right: 2px; }
   .tmenu-list button, .tmenu-check { padding-block: 10px; min-height: 40px; }
   #doc-title { min-height: 40px; }
   #workspace { flex-direction: column; }
@@ -240,7 +266,7 @@ kbd { font: 12px var(--mono); padding: 0 5px; border: 1px solid var(--line); bor
 }
 
 @media print {
-  #toolbar, #side-panel, #resize-handle, #status, .tb-scale, .tb-count { display: none !important; }
+  #toolbar, #side-panel, #resize-handle, #status, #start, .tb-scale, .tb-count, #doc-title:placeholder-shown { display: none !important; }
   body, #app, #canvas { background: #fff; }
   #title-block { border: 0; background: #fff; }
   #doc-title { color: #000; }

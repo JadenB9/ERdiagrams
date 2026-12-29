@@ -6,12 +6,12 @@
   <meta name="description" content="Draw entity-relationship diagrams with weak entities and identifying relationships, import CREATE TABLE scripts, and export PNG, SVG or SQL.">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self'; base-uri 'none'; form-action 'none'">
   <meta name="color-scheme" content="dark light">
-  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0a0a0a">
+  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#181a1b">
   <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff">
   <title>ER Diagram Builder</title>
-  <script src="theme.js?v=2"></script>
+  <script src="theme.js?v=3"></script>
   <link rel="stylesheet" href="icons.css?v=1">
-  <link rel="stylesheet" href="style.css?v=7">
+  <link rel="stylesheet" href="style.css?v=9">
 </head>
 <body>
   <div id="app">
@@ -20,7 +20,7 @@
         <button class="tbtn active" data-tool="select" aria-pressed="true" title="Select and move. Drag the canvas to pan, Shift+drag to box-select. (V)">
           <svg viewBox="0 0 30 24" aria-hidden="true"><path class="solid" d="M9 2l12.5 10-6 1 3.4 6-2.7 1.5-3.4-6L9 18.6z"/></svg>Select
         </button>
-        <button class="tbtn" data-tool="connect" aria-pressed="false" title="Click two elements to draw a line between them. (C)">
+        <button class="tbtn" data-tool="connect" aria-pressed="false" title="Click two shapes, or drag from one to the other, to draw a line between them. (C)">
           <svg viewBox="0 0 30 24" aria-hidden="true"><path d="M3 20L27 4"/><path class="solid" d="M27 4l-7.6 1.6 3 4.5z"/></svg>Connect
         </button>
       </div>
@@ -29,7 +29,7 @@
           <svg viewBox="0 0 46 26" aria-hidden="true"><path d="M5 3h36v20H5z"/></svg>Entity
         </button>
         <button class="tbtn" data-tool="weak-entity" aria-pressed="false" title="Then click the canvas to place it. (W)">
-          <svg viewBox="0 0 46 26" aria-hidden="true"><path d="M4 2h38v22H4z"/><path d="M8 6h30v14H8z"/></svg>Weak entity
+          <svg viewBox="0 0 46 26" aria-hidden="true"><path d="M2 1h42v24H2z"/><path d="M9 8h28v10H9z"/></svg>Weak entity
         </button>
         <button class="tbtn" data-tool="relationship" aria-pressed="false" title="Then click the canvas to place it. (R)">
           <svg viewBox="0 0 46 26" aria-hidden="true"><path d="M23 2l20 11-20 11L3 13z"/></svg>Relationship
@@ -92,6 +92,14 @@
           <g id="elements-layer"></g>
           <g id="overlay-layer"></g>
         </svg>
+        <div id="start">
+          <p>Pick a shape in the bar above, then click here to place it.</p>
+          <p>Connect joins two shapes with a line.</p>
+          <div>
+            <button class="prop-btn main" id="start-example">Open an example</button>
+            <button class="prop-btn" id="start-import">Import CREATE TABLE</button>
+          </div>
+        </div>
         <div id="title-block">
           <div class="tb-title">
             <label for="doc-title">Title</label>
@@ -162,7 +170,7 @@
       <table class="help-table">
         <tr><th colspan="2">Tools</th></tr>
         <tr><td><kbd>V</kbd></td><td>Select</td></tr>
-        <tr><td><kbd>C</kbd></td><td>Connect: click two elements</td></tr>
+        <tr><td><kbd>C</kbd></td><td>Connect: click two shapes, or drag from one to the other</td></tr>
         <tr><td><kbd>E</kbd> <kbd>W</kbd></td><td>Entity, weak entity</td></tr>
         <tr><td><kbd>R</kbd> <kbd>I</kbd></td><td>Relationship, identifying relationship</td></tr>
         <tr><td><kbd>Enter</kbd></td><td>Place the shape, pick an end of a line, or rename</td></tr>
@@ -172,12 +180,13 @@
         <tr><td><kbd>Shift</kbd>+drag</td><td>Box-select on empty canvas</td></tr>
         <tr><td><kbd>Ctrl/Cmd</kbd>+<kbd>A</kbd></td><td>Select everything</td></tr>
         <tr><td><kbd>[</kbd> <kbd>]</kbd></td><td>Step through elements</td></tr>
-        <tr><td>Double-click</td><td>Rename</td></tr>
+        <tr><td>Double-click</td><td>Rename an element or an attribute</td></tr>
       </table>
       <table class="help-table">
         <tr><th colspan="2">Editing</th></tr>
         <tr><td>Arrows</td><td>Move the selection, <kbd>Shift</kbd> for bigger steps</td></tr>
         <tr><td><kbd>Delete</kbd></td><td>Delete the selection</td></tr>
+        <tr><td><kbd>Ctrl/Cmd</kbd>+<kbd>C</kbd> <kbd>X</kbd> <kbd>V</kbd></td><td>Copy, cut, paste</td></tr>
         <tr><td><kbd>Ctrl/Cmd</kbd>+<kbd>D</kbd></td><td>Duplicate</td></tr>
         <tr><td><kbd>Ctrl/Cmd</kbd>+<kbd>Z</kbd></td><td>Undo</td></tr>
         <tr><td><kbd>Ctrl/Cmd</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd></td><td>Redo</td></tr>
@@ -190,10 +199,10 @@
       </table>
     </div>
   </dialog>
-  <script src="samples.js?v=3"></script>
-  <script src="notation.js?v=1"></script>
-  <script src="sql.js?v=1"></script>
+  <script src="samples.js?v=4"></script>
+  <script src="notation.js?v=2"></script>
+  <script src="sql.js?v=2"></script>
   <script src="layout.js?v=1"></script>
-  <script src="app.js?v=5"></script>
+  <script src="app.js?v=7"></script>
 </body>
 </html>

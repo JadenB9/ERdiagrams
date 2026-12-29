@@ -4,10 +4,11 @@
 //   WEAK   Name: ~discriminator, attr
 //   REL    name (A, B) 1:N partial/total [attr, attr:DATE]
 //   IDENT  name (Strong, Weak) 1:N partial/total
+//   REL    manages (Person as boss, Person as worker) 1:N
 //
 // parse() gives a plain description of the diagram with no positions in it:
 //   { entities: [{ name, weak, attributes }],
-//     rels: [{ name, identifying, ends: [{ name, one, total }], attributes }],
+//     rels: [{ name, identifying, ends: [{ name, one, total, role }], attributes }],
 //     problems: ['line 4: ...'] }
 // sql.js reads CREATE TABLE scripts into the same thing.
 (function (root) {
@@ -56,6 +57,14 @@
 
   function parseAttrs(str) { return splitList(str).map(parseAttr); }
 
+  // One end of a relationship: an entity, and maybe the part it plays.
+  function parseEnd(text, known) {
+    const name = unquote(text);
+    if (known.has(name)) return { name };
+    const m = text.match(/^("(?:[^"]|"")*"|.+?)\s+as\s+(.+)$/i);
+    return m ? { name: unquote(m[1]), role: unquote(m[2]) } : { name };
+  }
+
   function parse(text) {
     const entities = [], rels = [], problems = [];
     const known = new Map();
@@ -82,7 +91,7 @@
       const m = l.text.match(/^(REL|IDENT)\s+("(?:[^"]|"")*"|[^"(]+?)\s*\(((?:"(?:[^"]|"")*"|[^()"])*)\)\s*([^\s[\]]+)?\s*([^\s[\]]+)?\s*(?:\[(.*)\])?$/i);
       if (!m) { problems.push(`line ${l.num}: "${l.text.slice(0, 40)}" isn't ENTITY, WEAK, REL or IDENT syntax`); return; }
       const name = unquote(m[2]);
-      const names = splitList(m[3]).map(unquote);
+      const ends = splitList(m[3]).map(s => parseEnd(s, known)), names = ends.map(e => e.name);
       if (names.length < 2) { problems.push(`line ${l.num}: ${name} needs two entities in the brackets`); return; }
       const missing = names.filter(n => !known.has(n));
       if (missing.length) { problems.push(`line ${l.num}: ${name} uses undefined ${missing.join(' and ')}`); return; }
@@ -96,7 +105,7 @@
       }
       rels.push({
         name, identifying: m[1].toUpperCase() === 'IDENT',
-        ends: names.map((n, i) => ({ name: n, one: cards[i] === '1', total: parts[i] === 'total' })),
+        ends: ends.map((e, i) => ({ ...e, one: cards[i] === '1', total: parts[i] === 'total' })),
         attributes: parseAttrs(m[6] || '')
       });
     });
@@ -118,15 +127,20 @@
     const lines = diagram.entities.map(e =>
       `${e.weak ? 'WEAK' : 'ENTITY'} ${quoteIfNeeded(e.name)}: ${e.attributes.map(writeAttr).join(', ')}`.trim());
     if (diagram.rels.length) lines.push('');
+    // a name with "as" in it is quoted here, or half of it would read as a role
+    const quoted = n => (/\sas\s/i.test(n) ? '"' + n.replace(/"/g, '""') + '"' : quoteIfNeeded(n));
+    const end = e => quoted(e.name) + (e.role ? ' as ' + (diagram.entities.some(o => o.name === e.name + ' as ' + e.role) ? '"' + e.role + '"' : quoteIfNeeded(e.role)) : '');
     diagram.rels.forEach(r => {
       if (r.ends.length < 2) { lines.push(`# ${r.name} doesn't join two entities yet`); return; }
       let cards = r.ends.map(e => (e.one ? '1' : 'N'));
       if (cards.length === 2 && cards[0] === 'N' && cards[1] === 'N') cards = ['M', 'N'];
-      let line = `${r.identifying ? 'IDENT' : 'REL'} ${quoteIfNeeded(r.name)} (${r.ends.map(e => quoteIfNeeded(e.name)).join(', ')}) ` +
+      let line = `${r.identifying ? 'IDENT' : 'REL'} ${quoteIfNeeded(r.name)} (${r.ends.map(end).join(', ')}) ` +
         `${cards.join(':')} ${r.ends.map(e => (e.total ? 'total' : 'partial')).join('/')}`;
       if (r.attributes.length) line += ` [${r.attributes.map(writeAttr).join(', ')}]`;
       lines.push(line);
     });
+    // lines between two entities can't be said in this format; better a note than silence
+    (diagram.loose || []).forEach(([a, b]) => lines.push(`# ${a} and ${b} are joined with no relationship between them`));
     return lines.join('\n');
   }
 
