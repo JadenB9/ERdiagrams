@@ -80,7 +80,7 @@ input[type="checkbox"] { accent-color: var(--ink); width: 15px; height: 15px; fl
 #doc-title { flex: 1; min-width: 0; padding: 4px 6px; border: 1px solid transparent; border-radius: var(--radius); background: none; color: var(--ink); }
 #doc-title::placeholder { color: var(--soft); opacity: 1; }
 #doc-title:hover { border-color: var(--line); }
-#doc-title:focus { outline: none; border-color: var(--edge); background: var(--field); }
+#doc-title:focus { outline: none; border-color: var(--soft); background: var(--field); }
 .tb-count { color: var(--soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tb-scale { margin-left: auto; white-space: nowrap; }
 .tb-scale button { min-width: 28px; height: 28px; border: 0; background: none; }
