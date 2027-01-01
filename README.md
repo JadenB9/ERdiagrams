@@ -127,7 +127,7 @@ notation.js   reads and writes the text format
 sql.js        reads and writes CREATE TABLE scripts
 layout.js     the Arrange button
 app.js        state, tools, selection, rendering, undo, save/load, export
-fonts/        IBM Plex Sans, Space Grotesk and JetBrains Mono, all SIL OFL
+fonts/        J4 Sans (IBM Plex Sans, cut down and renamed), Space Grotesk and JetBrains Mono, all SIL OFL
 test/         node --test test/*.mjs
 samples.js    the example picker's diagrams
 ```
