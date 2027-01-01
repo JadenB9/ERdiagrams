@@ -4,6 +4,7 @@
 
 * { margin: 0; padding: 0; box-sizing: border-box; }
 [hidden] { display: none !important; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 :root {
   --bg: #181a1b; --panel: #1d2021; --hover: #25292a; --field: #181a1b;
@@ -189,6 +190,8 @@ dialog::backdrop { background: rgba(0, 0, 0, .6); }
 .help-table th { text-align: left; padding: 14px 0 4px; color: var(--ink); }
 .help-table td { padding: 3px 0; vertical-align: top; }
 .help-table td:first-child { white-space: nowrap; padding-right: 12px; }
+.help-terms { grid-column: 1 / -1; padding-top: 14px; color: var(--soft); }
+.help-terms a { color: var(--ink); text-decoration-color: var(--edge); text-underline-offset: 4px; }
 kbd { font: 12px var(--mono); padding: 0 5px; border: 1px solid var(--line); border-radius: 4px; background: var(--field); }
 
 /* DIAGRAM */
@@ -270,6 +273,7 @@ kbd { font: 12px var(--mono); padding: 0 5px; border: 1px solid var(--line); bor
 @media (pointer: coarse) {
   .by-mouse { display: none; }
   .by-finger { display: inline; }
+  .help-terms a { padding: 12px 0; }
   body { position: fixed; inset: var(--seen-top, 0px) 0 auto; height: var(--seen, 100dvh); }
   #app { height: 100%; }
   input[type="text"], textarea, select, .attr-item select.attr-type-select { font-size: 16px !important; }
